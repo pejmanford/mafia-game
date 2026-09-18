@@ -17,12 +17,23 @@ export class Player {
   }
 
   reconnect(socketId: string) {
-    this.connected = true;
-    this.socketId = socketId;
+  this.connected = true;
+  this.socketId = socketId;
 
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+  if (this.reconnectTimer) {
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
   }
+}
+
+abandon() {
+  this.connected = false;
+
+  if (this.reconnectTimer) {
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+
+  this.socketId = null;
+}
 }

@@ -19,6 +19,43 @@ console.log("Mafia server is running on port 3000");
 
 io.on("connection", (socket) => {
   console.log("Socket connected:", socket.id);
+  socket.on("leave-room", () => {
+  for (const [playerId, roomId] of playerRooms) {
+    const player = playerManager.getPlayer(playerId);
+
+    if (!player || player.socketId !== socket.id) {
+      continue;
+    }
+
+    const room = roomManager.getRoom(roomId);
+
+    if (room) {
+      room.removePlayer(playerId);
+    }
+
+    player.abandon();
+
+    playerManager.deletePlayer(playerId);
+    playerRooms.delete(playerId);
+
+    socket.leave(roomId);
+    io.to(roomId).emit("player-abandoned", {
+  playerId,
+  roomId,
+});
+
+    socket.emit("room-left", {
+      roomId,
+      playerId,
+    });
+
+    console.log(
+      `Player ${playerId} left room ${roomId}`
+    );
+
+    break;
+  }
+});
   socket.on("create-room", (roomId: string) => {
   const existingRoom = roomManager.getRoom(roomId);
 
