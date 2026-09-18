@@ -5,11 +5,7 @@ export class Room {
     public id: string,
     public maxPlayers: number = 30
   ) {}
-  getPlayer(playerId: string) {
-  return this.players.find(
-    (player) => player.id === playerId
-  );
-}
+
   players: Player[] = [];
 
   addPlayer(player: Player) {
@@ -18,12 +14,19 @@ export class Room {
     }
 
     this.players.push(player);
+
     return true;
   }
 
   removePlayer(playerId: string) {
     this.players = this.players.filter(
       (player) => player.id !== playerId
+    );
+  }
+
+  getPlayer(playerId: string) {
+    return this.players.find(
+      (player) => player.id === playerId
     );
   }
 }

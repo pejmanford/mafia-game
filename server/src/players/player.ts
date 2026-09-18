@@ -1,7 +1,17 @@
+export type PlayerRole = string | null;
+export type PlayerTeam = string | null;
+
 export class Player {
   public connected = true;
   public socketId: string | null;
+
   public reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  public alive = true;
+  public role: PlayerRole = null;
+  public team: PlayerTeam = null;
+  public position: number | null = null;
+  public abandoned = false;
 
   constructor(
     public id: string,
@@ -17,23 +27,24 @@ export class Player {
   }
 
   reconnect(socketId: string) {
-  this.connected = true;
-  this.socketId = socketId;
+    this.connected = true;
+    this.socketId = socketId;
+    this.abandoned = false;
 
-  if (this.reconnectTimer) {
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = null;
-  }
-}
-
-abandon() {
-  this.connected = false;
-
-  if (this.reconnectTimer) {
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = null;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
   }
 
-  this.socketId = null;
-}
+  abandon() {
+    this.connected = false;
+    this.abandoned = true;
+    this.socketId = null;
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
 }
