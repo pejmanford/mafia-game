@@ -3,19 +3,54 @@ import { Room } from "./room";
 export class RoomManager {
   private rooms = new Map<string, Room>();
 
-  createRoom(roomId: string) {
-    const room = new Room(roomId);
+  private generateLobbyCode() {
+    let code: string;
 
-    this.rooms.set(roomId, room);
+    do {
+      code = Math.floor(
+        100000 + Math.random() * 900000
+      ).toString();
+    } while (this.rooms.has(code));
+
+    return code;
+  }
+
+  createRoom(maxPlayers: number = 30) {
+    const lobbyCode = this.generateLobbyCode();
+
+    const room = new Room(
+      lobbyCode,
+      maxPlayers
+    );
+
+    this.rooms.set(
+      lobbyCode,
+      room
+    );
 
     return room;
   }
 
-  getRoom(roomId: string) {
-    return this.rooms.get(roomId);
+  getRoom(lobbyCode: string) {
+    return this.rooms.get(lobbyCode);
   }
 
-  deleteRoom(roomId: string) {
-    this.rooms.delete(roomId);
+  deleteRoom(lobbyCode: string) {
+    return this.rooms.delete(lobbyCode);
+  }
+
+  hasRoom(lobbyCode: string) {
+    return this.rooms.has(lobbyCode);
+  }
+
+  getRooms() {
+    return Array.from(
+      this.rooms.values()
+    );
+  }
+
+  getRoomCount() {
+    return this.rooms.size;
   }
 }
+

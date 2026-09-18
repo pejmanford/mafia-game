@@ -1,5 +1,11 @@
 export type PlayerRole = string | null;
+
 export type PlayerTeam = string | null;
+
+export type PlayerStatus =
+  | "LOBBY"
+  | "PLAYING"
+  | "ABANDONED";
 
 export class Player {
   public connected = true;
@@ -11,7 +17,12 @@ export class Player {
   public role: PlayerRole = null;
   public team: PlayerTeam = null;
   public position: number | null = null;
+
   public abandoned = false;
+
+  public status: PlayerStatus = "LOBBY";
+
+  public ready = false;
 
   constructor(
     public id: string,
@@ -19,6 +30,48 @@ export class Player {
     socketId: string
   ) {
     this.socketId = socketId;
+  }
+
+  setReady(value: boolean) {
+    if (this.status !== "LOBBY") {
+      return false;
+    }
+
+    this.ready = value;
+
+    return true;
+  }
+
+  startGame() {
+    this.status = "PLAYING";
+    this.abandoned = false;
+    this.alive = true;
+    this.ready = false;
+  }
+
+  returnToLobby() {
+    this.status = "LOBBY";
+    this.abandoned = false;
+    this.alive = true;
+
+    this.role = null;
+    this.team = null;
+    this.position = null;
+
+    this.ready = false;
+  }
+
+  abandon() {
+    this.connected = false;
+    this.abandoned = true;
+    this.status = "ABANDONED";
+    this.socketId = null;
+    this.ready = false;
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
   }
 
   disconnect() {
@@ -29,18 +82,10 @@ export class Player {
   reconnect(socketId: string) {
     this.connected = true;
     this.socketId = socketId;
-    this.abandoned = false;
 
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
+    if (this.status !== "ABANDONED") {
+      this.abandoned = false;
     }
-  }
-
-  abandon() {
-    this.connected = false;
-    this.abandoned = true;
-    this.socketId = null;
 
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -48,3 +93,4 @@ export class Player {
     }
   }
 }
+
