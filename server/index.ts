@@ -1,8 +1,10 @@
 import { Server } from "socket.io";
-
+import { ScenarioManager } from "./src/scenarios/scenario-manager";
 import { RoomManager } from "./src/rooms/room-manager";
 import { PlayerManager } from "./src/players/player-manager";
 import type { GamePhase } from "./src/rooms/room";
+import { GameEngine } from "./src/game/game-engine";
+import { GameManager } from "./src/game/game-manager";
 
 const io = new Server(3000, {
   cors: {
@@ -12,6 +14,12 @@ const io = new Server(3000, {
 
 const roomManager = new RoomManager();
 const playerManager = new PlayerManager();
+const gameManager =
+  new GameManager();
+
+const scenarioManager =
+  new ScenarioManager();
+
 
 const playerRooms = new Map<string, string>();
 
@@ -41,6 +49,7 @@ function getRoomState(roomId: string) {
     roomId: room.id,
     maxPlayers: room.maxPlayers,
     maxObservers: room.maxObservers,
+    scenarioId: room.scenarioId,
     ownerId: room.ownerId,
     managers: room.managers,
     playerCount: room.players.length,
@@ -55,12 +64,28 @@ function getRoomState(roomId: string) {
     allPlayersReady:
       room.areAllPlayersReady(),
     gamePhase: room.gamePhase,
-    players: room.players.map((player) =>
-      getPlayerState(player)
-    ),
-    observers: room.observers.map((observer) =>
-      getPlayerState(observer)
-    ),
+    players: room.players.map(
+  (player) => ({
+    id: player.id,
+    name: player.name,
+    connected: player.connected,
+    alive: player.alive,
+    position: player.position,
+    abandoned: player.abandoned,
+    status: player.status,
+    ready: player.ready,
+  })
+),
+    observers:
+  room.observers.map(
+    (observer) => ({
+      id: observer.id,
+      name: observer.name,
+      connected:
+        observer.connected,
+      status: observer.status,
+    })
+  ),
   };
 }
 
@@ -106,22 +131,18 @@ function findPlayerBySocket(
 function isIntroductionPhase(
   phase: GamePhase
 ) {
-  return (
-    phase === "INTRODUCTION_DAY" ||
-    phase === "INTRODUCTION_NIGHT"
-  );
+  return phase === "INTRODUCTION";
 }
 
 function isGamePhase(
   phase: GamePhase
 ) {
   return (
-    phase === "DAY_1" ||
-    phase === "NIGHT_1" ||
-    phase === "DAY_2" ||
-    phase === "NIGHT_2" ||
-    phase === "DAY_3" ||
-    phase === "NIGHT_3"
+    phase === "DAY" ||
+    phase === "NIGHT" ||
+    phase === "VOTE" ||
+    phase === "ACTION" ||
+    phase === "SPECIAL"
   );
 }
 
@@ -607,116 +628,687 @@ io.on("connection", (socket) => {
   );
 
   socket.on(
-    "start-game",
-    (data: {
-      roomId: string;
-    }) => {
-      const room =
-        roomManager.getRoom(
-          data.roomId
-        );
-
-      if (!room) {
-        socket.emit(
-          "room-error",
-          "Room not found"
-        );
-
-        return;
-      }
-
-      const player =
-        findPlayerBySocket(
-          room.id,
-          socket.id
-        );
-
-      if (!player) {
-        socket.emit(
-          "room-error",
-          "Player is not in this room"
-        );
-
-        return;
-      }
-
-      if (
-        !room.isLobbyManager(
-          player.id
-        )
-      ) {
-        socket.emit(
-          "room-error",
-          "Only owner or manager can start the game"
-        );
-
-        return;
-      }
-
-      if (
-        room.gamePhase !==
-        "LOBBY"
-      ) {
-        socket.emit(
-          "room-error",
-          "Game has already started"
-        );
-
-        return;
-      }
-
-      if (
-        !room.areAllPlayersReady()
-      ) {
-        const notReadyPlayers =
-          room.getNotReadyPlayers();
-
-        socket.emit(
-          "room-error",
-          {
-            message:
-              "Not all players are ready",
-            players:
-              notReadyPlayers.map(
-                (player) => ({
-                  id: player.id,
-                  name: player.name,
-                })
-              ),
-          }
-        );
-
-        return;
-      }
-
-      for (
-        const player of room.players
-      ) {
-        player.startGame();
-      }
-
-      room.setPhase(
-        "INTRODUCTION_DAY"
+  "promote-manager",
+  (data: {
+    roomId: string;
+    playerId: string;
+  }) => {
+    const room =
+      roomManager.getRoom(
+        data.roomId
       );
 
-      io.to(room.id).emit(
-        "game-started",
+    if (!room) {
+      socket.emit(
+        "room-error",
+        "Room not found"
+      );
+
+      return;
+    }
+
+    const requester =
+      findPlayerBySocket(
+        room.id,
+        socket.id
+      );
+
+    if (!requester) {
+      socket.emit(
+        "room-error",
+        "Player is not in this room"
+      );
+
+      return;
+    }
+
+    if (
+      !room.isOwner(
+        requester.id
+      )
+    ) {
+      socket.emit(
+        "room-error",
+        "Only owner can promote managers"
+      );
+
+      return;
+    }
+
+    if (
+      room.isOwner(
+        data.playerId
+      )
+    ) {
+      socket.emit(
+        "room-error",
+        "Owner cannot be promoted to manager"
+      );
+
+      return;
+    }
+
+    const target =
+      room.getPlayer(
+        data.playerId
+      );
+
+    if (!target) {
+      socket.emit(
+        "room-error",
+        "Target player not found"
+      );
+
+      return;
+    }
+
+    if (
+      room.isObserver(
+        target.id
+      )
+    ) {
+      socket.emit(
+        "room-error",
+        "Observer cannot become manager"
+      );
+
+      return;
+    }
+
+    const promoted =
+      room.addManager(
+        target.id
+      );
+
+    if (!promoted) {
+      socket.emit(
+        "room-error",
+        "Player cannot be promoted to manager"
+      );
+
+      return;
+    }
+
+    io.to(room.id).emit(
+      "manager-promoted",
+      {
+        roomId: room.id,
+        playerId: target.id,
+      }
+    );
+
+    broadcastRoomState(
+      room.id
+    );
+
+    console.log(
+      `Player ${target.id} promoted to manager by ${requester.id}`
+    );
+  }
+);
+
+socket.on(
+  "remove-manager",
+  (data: {
+    roomId: string;
+    playerId: string;
+  }) => {
+    const room =
+      roomManager.getRoom(
+        data.roomId
+      );
+
+    if (!room) {
+      socket.emit(
+        "room-error",
+        "Room not found"
+      );
+
+      return;
+    }
+
+    const requester =
+      findPlayerBySocket(
+        room.id,
+        socket.id
+      );
+
+    if (!requester) {
+      socket.emit(
+        "room-error",
+        "Player is not in this room"
+      );
+
+      return;
+    }
+
+    if (
+      !room.isOwner(
+        requester.id
+      )
+    ) {
+      socket.emit(
+        "room-error",
+        "Only owner can remove managers"
+      );
+
+      return;
+    }
+
+    if (
+      room.isOwner(
+        data.playerId
+      )
+    ) {
+      socket.emit(
+        "room-error",
+        "Owner cannot be removed from manager"
+      );
+
+      return;
+    }
+
+    const removed =
+      room.removeManager(
+        data.playerId
+      );
+
+    if (!removed) {
+      socket.emit(
+        "room-error",
+        "Player is not a manager"
+      );
+
+      return;
+    }
+
+    io.to(room.id).emit(
+      "manager-removed",
+      {
+        roomId: room.id,
+        playerId: data.playerId,
+      }
+    );
+
+    broadcastRoomState(
+      room.id
+    );
+
+    console.log(
+      `Player ${data.playerId} removed from managers by ${requester.id}`
+    );
+  }
+);
+socket.on(
+  "set-observer",
+  (data: {
+    roomId: string;
+    playerId: string;
+  }) => {
+    const room =
+      roomManager.getRoom(
+        data.roomId
+      );
+
+    if (!room) {
+      socket.emit(
+        "room-error",
+        "Room not found"
+      );
+
+      return;
+    }
+
+    const requester =
+      findPlayerBySocket(
+        room.id,
+        socket.id
+      );
+
+    if (!requester) {
+      socket.emit(
+        "room-error",
+        "Player is not in this room"
+      );
+
+      return;
+    }
+
+    if (!room.isOwner(requester.id)) {
+      socket.emit(
+        "room-error",
+        "Only owner can set observers"
+      );
+
+      return;
+    }
+
+    const target =
+      room.getPlayer(
+        data.playerId
+      );
+
+    if (!target) {
+      socket.emit(
+        "room-error",
+        "Target player not found"
+      );
+
+      return;
+    }
+
+    const observer =
+      room.convertPlayerToObserver(
+        target.id
+      );
+
+    if (!observer) {
+      socket.emit(
+        "room-error",
+        "Player cannot become observer"
+      );
+
+      return;
+    }
+
+    io.to(room.id).emit(
+      "player-became-observer",
+      {
+        roomId: room.id,
+        playerId: observer.id,
+      }
+    );
+
+    broadcastRoomState(
+      room.id
+    );
+  }
+);
+
+socket.on(
+  "remove-observer",
+  (data: {
+    roomId: string;
+    playerId: string;
+  }) => {
+    const room =
+      roomManager.getRoom(
+        data.roomId
+      );
+
+    if (!room) {
+      socket.emit(
+        "room-error",
+        "Room not found"
+      );
+
+      return;
+    }
+
+    const requester =
+      findPlayerBySocket(
+        room.id,
+        socket.id
+      );
+
+    if (!requester) {
+      socket.emit(
+        "room-error",
+        "Player is not in this room"
+      );
+
+      return;
+    }
+
+    if (!room.isOwner(requester.id)) {
+      socket.emit(
+        "room-error",
+        "Only owner can remove observers"
+      );
+
+      return;
+    }
+
+    const player =
+      room.convertObserverToPlayer(
+        data.playerId
+      );
+
+    if (!player) {
+      socket.emit(
+        "room-error",
+        "Observer cannot return to players"
+      );
+
+      return;
+    }
+
+    io.to(room.id).emit(
+      "observer-became-player",
+      {
+        roomId: room.id,
+        playerId: player.id,
+      }
+    );
+
+    broadcastRoomState(
+      room.id
+    );
+  }
+);
+
+  socket.on(
+  "set-scenario",
+  (data: {
+    roomId: string;
+    scenarioId: string;
+  }) => {
+    const room =
+      roomManager.getRoom(
+        data.roomId
+      );
+
+    if (!room) {
+      socket.emit(
+        "room-error",
+        "Room not found"
+      );
+
+      return;
+    }
+
+    const requester =
+      findPlayerBySocket(
+        room.id,
+        socket.id
+      );
+
+    if (!requester) {
+      socket.emit(
+        "room-error",
+        "Player is not in this room"
+      );
+
+      return;
+    }
+
+    if (!room.isOwner(requester.id)) {
+      socket.emit(
+        "room-error",
+        "Only owner can change scenario"
+      );
+
+      return;
+    }
+
+    if (
+      room.gamePhase !==
+      "LOBBY"
+    ) {
+      socket.emit(
+        "room-error",
+        "Scenario can only be changed in lobby"
+      );
+
+      return;
+    }
+
+    const scenario =
+      scenarioManager.getScenario(
+        data.scenarioId
+      );
+
+    if (!scenario) {
+      socket.emit(
+        "room-error",
+        "Scenario not found"
+      );
+
+      return;
+    }
+
+    const playerCount =
+      room.getLobbyPlayers().length;
+
+    if (
+      playerCount <
+        scenario.minPlayers ||
+      playerCount >
+        scenario.maxPlayers
+    ) {
+      socket.emit(
+        "room-error",
         {
-          roomId: room.id,
-          gamePhase:
-            room.gamePhase,
+          message:
+            "Player count is not valid for this scenario",
+          minPlayers:
+            scenario.minPlayers,
+          maxPlayers:
+            scenario.maxPlayers,
+          currentPlayers:
+            playerCount,
         }
       );
 
-      broadcastRoomState(
-        room.id
+      return;
+    }
+
+    room.scenarioId =
+      scenario.id;
+
+    for (
+      const player of room.players
+    ) {
+      player.ready = false;
+    }
+
+    io.to(room.id).emit(
+      "scenario-changed",
+      {
+        roomId: room.id,
+        scenarioId:
+          scenario.id,
+        scenarioName:
+          scenario.name,
+      }
+    );
+
+    broadcastRoomState(
+      room.id
+    );
+
+    console.log(
+      `Room ${room.id} scenario changed to ${scenario.id}`
+    );
+  }
+);
+
+  socket.on(
+  "start-game",
+  (data: {
+    roomId: string;
+  }) => {
+    const room =
+      roomManager.getRoom(
+        data.roomId
       );
 
-      console.log(
-        `Game started in room ${room.id}`
+    if (!room) {
+      socket.emit(
+        "room-error",
+        "Room not found"
       );
+
+      return;
+    }
+
+    const requester =
+      findPlayerBySocket(
+        room.id,
+        socket.id
+      );
+
+    if (!requester) {
+      socket.emit(
+        "room-error",
+        "Player is not in this room"
+      );
+
+      return;
+    }
+
+    if (
+      !room.isLobbyManager(
+        requester.id
+      )
+    ) {
+      socket.emit(
+        "room-error",
+        "Only owner or manager can start the game"
+      );
+
+      return;
+    }
+
+    if (
+      room.gamePhase !==
+      "LOBBY"
+    ) {
+      socket.emit(
+        "room-error",
+        "Game has already started"
+      );
+
+      return;
+    }
+
+    if (!room.scenarioId) {
+      socket.emit(
+        "room-error",
+        "No scenario selected"
+      );
+
+      return;
+    }
+
+    const scenario =
+      scenarioManager.getScenario(
+        room.scenarioId
+      );
+
+    if (!scenario) {
+      socket.emit(
+        "room-error",
+        "Scenario not found"
+      );
+
+      return;
+    }
+
+    if (
+      !room.areAllPlayersReady()
+    ) {
+      const notReadyPlayers =
+        room.getNotReadyPlayers();
+
+      socket.emit(
+        "room-error",
+        {
+          message:
+            "Not all players are ready",
+          players:
+            notReadyPlayers.map(
+              (player) => ({
+                id: player.id,
+                name: player.name,
+              })
+            ),
+        }
+      );
+
+      return;
+    }
+
+    const engine =
+  gameManager.createGame(
+    room,
+    scenario
+  );
+
+if (!engine) {
+  socket.emit(
+    "room-error",
+    "Game already exists"
+  );
+
+  return;
+}
+
+    const assignments =
+      engine.start();
+
+    if (!assignments) {
+      socket.emit(
+        "room-error",
+        "Game could not be started"
+      );
+
+      return;
+    }
+
+    io.to(room.id).emit(
+      "game-started",
+      {
+        roomId: room.id,
+        scenarioId:
+          scenario.id,
+        gamePhase:
+          room.gamePhase,
+      }
+    );
+
+    for (
+  const assignment of assignments
+) {
+  const player =
+    room.getPlayer(
+      assignment.playerId
+    );
+
+  if (!player) {
+    continue;
+  }
+
+  if (!player.socketId) {
+    continue;
+  }
+
+  io.to(
+    player.socketId
+  ).emit(
+    "your-role",
+    {
+      playerId:
+        player.id,
+      role:
+        assignment.role.id,
+      team:
+        assignment.role.team,
+      roleName:
+        assignment.role.name,
     }
   );
+}
+
+    broadcastRoomState(
+      room.id
+    );
+
+    console.log(
+      `Game started in room ${room.id} with scenario ${scenario.id}`
+    );
+  }
+);
 
   socket.on(
     "set-game-phase",
@@ -1028,4 +1620,77 @@ io.on("connection", (socket) => {
       }
     }
   );
+  socket.on(
+  "finish-game",
+  (data: {
+    roomId: string;
+  }) => {
+    const room =
+      roomManager.getRoom(
+        data.roomId
+      );
+
+    if (!room) {
+      socket.emit(
+        "room-error",
+        "Room not found"
+      );
+
+      return;
+    }
+
+    const player =
+      findPlayerBySocket(
+        room.id,
+        socket.id
+      );
+
+    if (!player) {
+      socket.emit(
+        "room-error",
+        "Player is not in this room"
+      );
+
+      return;
+    }
+
+    if (
+      !room.isOwner(
+        player.id
+      )
+    ) {
+      socket.emit(
+        "room-error",
+        "Only owner can finish the game"
+      );
+
+      return;
+    }
+
+    const finished =
+      gameManager.finishGame(
+        room.id
+      );
+
+    if (!finished) {
+      socket.emit(
+        "room-error",
+        "Game not found"
+      );
+
+      return;
+    }
+
+    io.to(room.id).emit(
+      "game-finished",
+      {
+        roomId: room.id,
+      }
+    );
+
+    broadcastRoomState(
+      room.id
+    );
+  }
+);
 });

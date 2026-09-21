@@ -36,6 +36,8 @@ socket.on("connect", () => {
   console.log("J = join lobby");
   console.log("Y = toggle ready");
   console.log("K = kick player");
+  console.log("M = promote manager");
+  console.log("U = remove manager");
   console.log("S = start game");
   console.log("D = introduction day");
   console.log("N = introduction night");
@@ -147,6 +149,38 @@ socket.on(
   (data) => {
     console.log(
       "PLAYER READY CHANGED:"
+    );
+
+    console.dir(
+      data,
+      {
+        depth: null,
+      }
+    );
+  }
+);
+
+socket.on(
+  "manager-promoted",
+  (data) => {
+    console.log(
+      "MANAGER PROMOTED:"
+    );
+
+    console.dir(
+      data,
+      {
+        depth: null,
+      }
+    );
+  }
+);
+
+socket.on(
+  "manager-removed",
+  (data) => {
+    console.log(
+      "MANAGER REMOVED:"
     );
 
     console.dir(
@@ -432,6 +466,60 @@ rl.on(
         (targetPlayerId) => {
           socket.emit(
             "kick-player",
+            {
+              roomId:
+                currentRoomId,
+              playerId:
+                targetPlayerId.trim(),
+            }
+          );
+        }
+      );
+
+      return;
+    }
+
+    if (command === "m") {
+      if (!currentRoomId) {
+        console.log(
+          "You are not in a lobby"
+        );
+
+        return;
+      }
+
+      rl.question(
+        "Player ID to promote: ",
+        (targetPlayerId) => {
+          socket.emit(
+            "promote-manager",
+            {
+              roomId:
+                currentRoomId,
+              playerId:
+                targetPlayerId.trim(),
+            }
+          );
+        }
+      );
+
+      return;
+    }
+
+    if (command === "u") {
+      if (!currentRoomId) {
+        console.log(
+          "You are not in a lobby"
+        );
+
+        return;
+      }
+
+      rl.question(
+        "Manager ID to remove: ",
+        (targetPlayerId) => {
+          socket.emit(
+            "remove-manager",
             {
               roomId:
                 currentRoomId,

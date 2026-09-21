@@ -2,14 +2,12 @@ import { Player } from "../players/player";
 
 export type GamePhase =
   | "LOBBY"
-  | "INTRODUCTION_DAY"
-  | "INTRODUCTION_NIGHT"
-  | "DAY_1"
-  | "NIGHT_1"
-  | "DAY_2"
-  | "NIGHT_2"
-  | "DAY_3"
-  | "NIGHT_3"
+  | "INTRODUCTION"
+  | "DAY"
+  | "NIGHT"
+  | "VOTE"
+  | "ACTION"
+  | "SPECIAL"
   | "FINISHED";
 
 export type LobbyMemberType =
@@ -26,6 +24,8 @@ export class Room {
   public ownerId: string | null = null;
 
   public gamePhase: GamePhase = "LOBBY";
+
+  public scenarioId: string | null = null;
 
   public maxPlayers: number;
 
@@ -73,15 +73,26 @@ export class Room {
       return false;
     }
 
+    if (this.isObserver(playerId)) {
+      return false;
+    }
+
     this.managers.push(playerId);
 
     return true;
   }
 
   removeManager(playerId: string) {
-    this.managers = this.managers.filter(
-      (id) => id !== playerId
-    );
+    if (!this.managers.includes(playerId)) {
+      return false;
+    }
+
+    this.managers =
+      this.managers.filter(
+        (id) => id !== playerId
+      );
+
+    return true;
   }
 
   isManager(playerId: string) {
@@ -100,11 +111,7 @@ export class Room {
       return false;
     }
 
-    if (
-      this.observers.some(
-        (observer) => observer.id === player.id
-      )
-    ) {
+    if (this.isObserver(player.id)) {
       return false;
     }
 
@@ -126,13 +133,12 @@ export class Room {
   }
 
   removePlayer(playerId: string) {
-    this.players = this.players.filter(
-      (player) => player.id !== playerId
-    );
+    this.players =
+      this.players.filter(
+        (player) => player.id !== playerId
+      );
 
-    this.managers = this.managers.filter(
-      (id) => id !== playerId
-    );
+    this.removeManager(playerId);
 
     if (this.ownerId === playerId) {
       this.ownerId = null;
@@ -188,9 +194,19 @@ export class Room {
   }
 
   removeObserver(playerId: string) {
-    this.observers = this.observers.filter(
-      (observer) => observer.id !== playerId
-    );
+    const observer =
+      this.getObserver(playerId);
+
+    if (!observer) {
+      return null;
+    }
+
+    this.observers =
+      this.observers.filter(
+        (player) => player.id !== playerId
+      );
+
+    return observer;
   }
 
   getObserver(playerId: string) {
@@ -205,6 +221,73 @@ export class Room {
     );
   }
 
+  convertPlayerToObserver(
+    playerId: string
+  ) {
+    const player =
+      this.getPlayer(playerId);
+
+    if (!player) {
+      return null;
+    }
+
+    if (this.isOwner(playerId)) {
+      return null;
+    }
+
+    if (this.isManager(playerId)) {
+      return null;
+    }
+
+    if (
+      this.observers.length >=
+      this.maxObservers
+    ) {
+      return null;
+    }
+
+    this.players =
+      this.players.filter(
+        (existingPlayer) =>
+          existingPlayer.id !== playerId
+      );
+
+    this.removeManager(playerId);
+
+    player.ready = false;
+
+    this.observers.push(player);
+
+    return player;
+  }
+
+  convertObserverToPlayer(
+    playerId: string
+  ) {
+    const observer =
+      this.getObserver(playerId);
+
+    if (!observer) {
+      return null;
+    }
+
+    if (
+      this.players.length >=
+      this.maxPlayers
+    ) {
+      return null;
+    }
+
+    this.removeObserver(playerId);
+
+    observer.status = "LOBBY";
+    observer.ready = false;
+
+    this.players.push(observer);
+
+    return observer;
+  }
+
   canManageLobby(playerId: string) {
     return (
       this.isOwner(playerId) ||
@@ -214,19 +297,22 @@ export class Room {
 
   getLobbyPlayers() {
     return this.players.filter(
-      (player) => player.status === "LOBBY"
+      (player) =>
+        player.status === "LOBBY"
     );
   }
 
   getGamePlayers() {
     return this.players.filter(
-      (player) => player.status === "PLAYING"
+      (player) =>
+        player.status === "PLAYING"
     );
   }
 
   getAbandonedPlayers() {
     return this.players.filter(
-      (player) => player.status === "ABANDONED"
+      (player) =>
+        player.status === "ABANDONED"
     );
   }
 
@@ -240,7 +326,9 @@ export class Room {
     const lobbyPlayers =
       this.getLobbyPlayers();
 
-    if (lobbyPlayers.length === 0) {
+    if (
+      lobbyPlayers.length === 0
+    ) {
       return false;
     }
 
@@ -249,12 +337,16 @@ export class Room {
     );
   }
 
-  setPhase(phase: GamePhase) {
+  setPhase(
+    phase: GamePhase
+  ) {
     this.gamePhase = phase;
   }
 
   returnAllPlayersToLobby() {
-    for (const player of this.players) {
+    for (
+      const player of this.players
+    ) {
       player.returnToLobby();
     }
 
