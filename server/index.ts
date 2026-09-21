@@ -5,6 +5,7 @@ import { PlayerManager } from "./src/players/player-manager";
 import type { GamePhase } from "./src/rooms/room";
 import { GameEngine } from "./src/game/game-engine";
 import { GameManager } from "./src/game/game-manager";
+import type { ActionRequest } from "./src/game/action";
 
 const io = new Server(3000, {
   cors: {
@@ -178,6 +179,87 @@ io.on("connection", (socket) => {
     "Socket connected:",
     socket.id
   );
+  socket.on(
+  "submit-action",
+  (data: ActionRequest) => {
+    const playerId = socket.data.playerId;
+
+    if (!playerId) {
+      socket.emit("action-result", {
+        status: "REJECTED",
+        actionId: data?.actionId,
+        playerId: "",
+        targetPlayerId:
+          data?.targetPlayerId,
+        reason: "Player is not identified",
+      });
+
+      return;
+    }
+
+    const roomId = playerRooms.get(playerId);
+
+    if (!roomId) {
+      socket.emit("action-result", {
+        status: "REJECTED",
+        actionId: data?.actionId,
+        playerId,
+        targetPlayerId:
+          data?.targetPlayerId,
+        reason: "Player is not in a room",
+      });
+
+      return;
+    }
+
+    const room =
+      roomManager.getRoom(roomId);
+
+    if (!room) {
+      socket.emit("action-result", {
+        status: "REJECTED",
+        actionId: data?.actionId,
+        playerId,
+        targetPlayerId:
+          data?.targetPlayerId,
+        reason: "Room not found",
+      });
+
+      return;
+    }
+
+    const engine =
+      gameManager.getGame(roomId);
+
+    if (!engine) {
+      socket.emit("action-result", {
+        status: "REJECTED",
+        actionId: data?.actionId,
+        playerId,
+        targetPlayerId:
+          data?.targetPlayerId,
+        reason: "Game not found",
+      });
+
+      return;
+    }
+
+    const request: ActionRequest = {
+      actionId: data?.actionId,
+      playerId,
+      targetPlayerId:
+        data?.targetPlayerId,
+    };
+
+    const result =
+      engine.submitAction(request);
+
+    socket.emit(
+      "action-result",
+      result
+    );
+  }
+);
 
   socket.on(
     "create-lobby",
@@ -1232,7 +1314,78 @@ socket.on(
     const engine =
   gameManager.createGame(
     room,
-    scenario
+    scenario,
+    {
+      onPhaseStart: (
+        phase
+      ) => {
+        io.to(room.id).emit(
+          "game-phase-changed",
+          {
+            roomId: room.id,
+            phaseId: phase.id,
+            phaseType: phase.type,
+            phaseName: phase.name,
+            durationSeconds:
+              phase.durationSeconds,
+            allowedActions:
+              phase.allowedActions ?? [],
+          }
+        );
+
+        broadcastRoomState(
+          room.id
+        );
+
+        console.log(
+          `Room ${room.id} phase started: ${phase.id}`
+        );
+      },
+
+      onPhaseTick: (
+        phase,
+        remainingSeconds
+      ) => {
+        io.to(room.id).emit(
+          "phase-tick",
+          {
+            roomId: room.id,
+            phaseId: phase.id,
+            remainingSeconds,
+          }
+        );
+      },
+
+      onPhaseEnd: (
+        phase
+      ) => {
+        io.to(room.id).emit(
+          "phase-ended",
+          {
+            roomId: room.id,
+            phaseId: phase.id,
+            phaseType: phase.type,
+          }
+        );
+      },
+
+      onGameFinish: () => {
+        io.to(room.id).emit(
+          "game-finished",
+          {
+            roomId: room.id,
+          }
+        );
+
+        broadcastRoomState(
+          room.id
+        );
+
+        console.log(
+          `Game finished in room ${room.id}`
+        );
+      },
+    }
   );
 
 if (!engine) {

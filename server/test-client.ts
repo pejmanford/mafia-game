@@ -1,36 +1,32 @@
+
 import { io } from "socket.io-client";
-import readline from "node:readline";
+import * as readline from "node:readline";
 
 const playerId =
   process.argv[2] ?? "player-001";
 
 const playerName =
-  process.argv[3] ?? "Test Player";
+  process.argv[3] ?? "Player 1";
 
-let currentRoomId: string | null = null;
-let isReady = false;
+let roomId: string | null = null;
+let ready = false;
 
 const socket = io(
-  "http://localhost:3000",
-  {
-    autoConnect: false,
-    reconnection: false,
-  }
+  "http://localhost:3000"
 );
 
-const rl = readline.createInterface({
-  input: process.stdin,
-  output: process.stdout,
-});
+const rl =
+  readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
 
 socket.on("connect", () => {
   console.log(
-    "Connected:",
-    socket.id
+    `Connected: ${socket.id}`
   );
 
   console.log("");
-
   console.log("Commands:");
   console.log("C = create lobby");
   console.log("J = join lobby");
@@ -38,125 +34,208 @@ socket.on("connect", () => {
   console.log("K = kick player");
   console.log("M = promote manager");
   console.log("U = remove manager");
-  console.log("S = start game");
-  console.log("D = introduction day");
-  console.log("N = introduction night");
-  console.log("1 = day 1");
-  console.log("2 = night 1");
-  console.log("3 = day 2");
-  console.log("A = abandon");
+  console.log("O = become observer");
+  console.log("P = return to player");
+  console.log("S = select scenario");
+  console.log("G = start game");
+  console.log("1 = submit kill");
+  console.log("2 = submit heal");
+  console.log("3 = submit investigate");
+  console.log("A = leave room");
   console.log("X = disconnect");
   console.log("R = reconnect");
-
   console.log("");
 });
 
 socket.on(
   "lobby-created",
   (data) => {
-    currentRoomId =
-      data.roomId;
-
-    isReady = false;
+    roomId = data.roomId;
 
     console.log("");
     console.log(
       "LOBBY CREATED:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log(
+      `Room ID: ${roomId}`
     );
 
     console.log("");
-
-    console.log(
-      "Lobby Code:",
-      data.roomId
-    );
   }
 );
 
 socket.on(
   "room-joined",
   (data) => {
-    currentRoomId =
-      data.roomId;
+    roomId = data.roomId;
 
-    isReady = false;
-
+    console.log("");
     console.log(
-      "Room joined:",
-      data
+      "ROOM JOINED:"
     );
+
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
   }
 );
 
 socket.on(
   "player-state",
   (data) => {
-    isReady =
-      data.ready ?? false;
-
+    console.log("");
     console.log(
       "PLAYER STATE:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
   }
 );
 
 socket.on(
   "room-state",
   (data) => {
-    const me =
-      data.players?.find(
-        (player: {
-          id: string;
-          ready: boolean;
-        }) =>
-          player.id === playerId
-      );
-
-    if (me) {
-      isReady =
-        me.ready ?? false;
+    if (data?.roomId) {
+      roomId = data.roomId;
     }
 
+    console.log("");
     console.log(
       "ROOM STATE:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
   }
 );
 
 socket.on(
   "player-ready-changed",
   (data) => {
+    if (
+      data?.playerId ===
+      playerId
+    ) {
+      ready = data.ready;
+    }
+
     console.log(
       "PLAYER READY CHANGED:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
+    console.dir(data, {
+      depth: null,
+    });
+  }
+);
+
+socket.on(
+  "scenario-changed",
+  (data) => {
+    console.log("");
+    console.log(
+      "SCENARIO CHANGED:"
     );
+
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
+  }
+);
+
+socket.on(
+  "game-started",
+  (data) => {
+    console.log("");
+    console.log(
+      "GAME STARTED:"
+    );
+
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
+  }
+);
+
+socket.on(
+  "your-role",
+  (data) => {
+    console.log("");
+    console.log(
+      "YOUR ROLE:"
+    );
+
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
+  }
+);
+
+socket.on(
+  "game-phase-changed",
+  (data) => {
+    console.log("");
+    console.log(
+      "GAME PHASE CHANGED:"
+    );
+
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
+  }
+);
+
+socket.on(
+  "player-kicked",
+  (data) => {
+    console.log("");
+    console.log(
+      "PLAYER KICKED:"
+    );
+
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
+  }
+);
+
+socket.on(
+  "kicked-from-room",
+  (data) => {
+    console.log("");
+    console.log(
+      "KICKED FROM ROOM:"
+    );
+
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
   }
 );
 
@@ -167,12 +246,9 @@ socket.on(
       "MANAGER PROMOTED:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
   }
 );
 
@@ -183,79 +259,67 @@ socket.on(
       "MANAGER REMOVED:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
   }
 );
 
 socket.on(
-  "kicked-from-room",
+  "player-became-observer",
   (data) => {
     console.log(
-      "KICKED FROM ROOM:"
+      "PLAYER BECAME OBSERVER:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
-
-    currentRoomId = null;
-    isReady = false;
+    console.dir(data, {
+      depth: null,
+    });
   }
 );
 
 socket.on(
-  "player-kicked",
+  "observer-became-player",
   (data) => {
     console.log(
-      "PLAYER KICKED:"
+      "OBSERVER BECAME PLAYER:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
   }
 );
 
 socket.on(
-  "game-started",
+  "action-result",
   (data) => {
+    console.log("");
     console.log(
-      "GAME STARTED:"
+      "ACTION RESULT:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
   }
 );
 
 socket.on(
-  "game-phase-changed",
+  "player-abandoned",
   (data) => {
+    console.log("");
     console.log(
-      "GAME PHASE CHANGED:"
+      "PLAYER ABANDONED:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
   }
 );
 
@@ -263,15 +327,12 @@ socket.on(
   "returned-to-lobby",
   (data) => {
     console.log(
-      "YOU RETURNED TO LOBBY:"
+      "RETURNED TO LOBBY:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
   }
 );
 
@@ -282,60 +343,9 @@ socket.on(
       "ROOM RETURNED TO LOBBY:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
-  }
-);
-
-socket.on(
-  "player-abandoned",
-  (data) => {
-    console.log(
-      "PLAYER ABANDONED:"
-    );
-
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
-  }
-);
-
-socket.on(
-  "player-disconnected",
-  (data) => {
-    console.log(
-      "PLAYER DISCONNECTED:"
-    );
-
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
-  }
-);
-
-socket.on(
-  "player-reconnected",
-  (data) => {
-    console.log(
-      "PLAYER RECONNECTED:"
-    );
-
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
   }
 );
 
@@ -346,28 +356,68 @@ socket.on(
       "ROOM LEFT:"
     );
 
-    console.dir(
-      data,
-      {
-        depth: null,
-      }
-    );
+    console.dir(data, {
+      depth: null,
+    });
+
+    roomId = null;
   }
 );
 
 socket.on(
   "room-error",
   (data) => {
+    console.log("");
     console.log(
       "ROOM ERROR:"
     );
 
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
+  }
+);
+
+socket.on(
+  "game-finished",
+  (data) => {
+    console.log("");
+    console.log(
+      "GAME FINISHED:"
+    );
+
+    console.dir(data, {
+      depth: null,
+    });
+
+    console.log("");
+  }
+);
+socket.on(
+  "phase-tick",
+  (data) => {
+    console.log(
+      "PHASE TICK:",
+      data.phaseId,
+      data.remainingSeconds
+    );
+  }
+);
+
+socket.on(
+  "phase-ended",
+  (data) => {
+    console.log("");
+    console.log(
+      "PHASE ENDED:"
+    );
     console.dir(
       data,
-      {
-        depth: null,
-      }
+      { depth: null }
     );
+    console.log("");
   }
 );
 
@@ -381,320 +431,398 @@ socket.on(
   }
 );
 
+function send(
+  event: string,
+  data?: unknown
+) {
+  socket.emit(
+    event,
+    data
+  );
+}
+
+function requireRoom() {
+  if (!roomId) {
+    console.log(
+      "No room selected."
+    );
+
+    return false;
+  }
+
+  return true;
+}
+
+function readCommand(
+  command: string
+) {
+  const value =
+    command
+      .trim()
+      .toUpperCase();
+
+  if (value === "C") {
+    send(
+      "create-lobby",
+      {
+        playerId,
+        name: playerName,
+      }
+    );
+
+    return;
+  }
+
+  if (value === "J") {
+    rl.question(
+      "Lobby code: ",
+      (inputRoomId) => {
+        const requestedRoomId =
+          inputRoomId.trim();
+
+        if (!requestedRoomId) {
+          console.log(
+            "Lobby code is required."
+          );
+
+          return;
+        }
+
+        send(
+          "join-room",
+          {
+            roomId:
+              requestedRoomId,
+            playerId,
+            name: playerName,
+          }
+        );
+      }
+    );
+
+    return;
+  }
+
+  if (value === "Y") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    ready = !ready;
+
+    send(
+      "set-ready",
+      {
+        roomId,
+        ready,
+      }
+    );
+
+    return;
+  }
+
+  if (value === "K") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    rl.question(
+      "Player ID: ",
+      (targetPlayerId) => {
+        const target =
+          targetPlayerId.trim();
+
+        if (!target) {
+          console.log(
+            "Player ID is required."
+          );
+
+          return;
+        }
+
+        send(
+          "kick-player",
+          {
+            roomId,
+            playerId: target,
+          }
+        );
+      }
+    );
+
+    return;
+  }
+
+  if (value === "M") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    rl.question(
+      "Player ID: ",
+      (targetPlayerId) => {
+        const target =
+          targetPlayerId.trim();
+
+        if (!target) {
+          console.log(
+            "Player ID is required."
+          );
+
+          return;
+        }
+
+        send(
+          "promote-manager",
+          {
+            roomId,
+            playerId: target,
+          }
+        );
+      }
+    );
+
+    return;
+  }
+
+  if (value === "U") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    rl.question(
+      "Player ID: ",
+      (targetPlayerId) => {
+        const target =
+          targetPlayerId.trim();
+
+        if (!target) {
+          console.log(
+            "Player ID is required."
+          );
+
+          return;
+        }
+
+        send(
+          "remove-manager",
+          {
+            roomId,
+            playerId: target,
+          }
+        );
+      }
+    );
+
+    return;
+  }
+
+  if (value === "O") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    send(
+      "set-observer",
+      {
+        roomId,
+        playerId,
+      }
+    );
+
+    return;
+  }
+
+  if (value === "P") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    send(
+      "remove-observer",
+      {
+        roomId,
+        playerId,
+      }
+    );
+
+    return;
+  }
+
+  if (value === "S") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    rl.question(
+      "Scenario ID: ",
+      (scenarioId) => {
+        const id =
+          scenarioId.trim();
+
+        if (!id) {
+          console.log(
+            "Scenario ID is required."
+          );
+
+          return;
+        }
+
+        send(
+          "set-scenario",
+          {
+            roomId,
+            scenarioId: id,
+          }
+        );
+      }
+    );
+
+    return;
+  }
+
+  if (value === "G") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    send(
+      "start-game",
+      {
+        roomId,
+      }
+    );
+
+    return;
+  }
+
+  if (value === "1") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    rl.question(
+      "Target player ID: ",
+      (targetPlayerId) => {
+        const target =
+          targetPlayerId.trim();
+
+        if (!target) {
+          console.log(
+            "Target player ID is required."
+          );
+
+          return;
+        }
+
+        send(
+          "submit-action",
+          {
+            actionId: "kill",
+            targetPlayerId:
+              target,
+          }
+        );
+      }
+    );
+
+    return;
+  }
+
+  if (value === "2") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    rl.question(
+      "Target player ID: ",
+      (targetPlayerId) => {
+        const target =
+          targetPlayerId.trim();
+
+        if (!target) {
+          console.log(
+            "Target player ID is required."
+          );
+
+          return;
+        }
+
+        send(
+          "submit-action",
+          {
+            actionId: "heal",
+            targetPlayerId:
+              target,
+          }
+        );
+      }
+    );
+
+    return;
+  }
+
+  if (value === "3") {
+    if (!requireRoom()) {
+      return;
+    }
+
+    rl.question(
+      "Target player ID: ",
+      (targetPlayerId) => {
+        const target =
+          targetPlayerId.trim();
+
+        if (!target) {
+          console.log(
+            "Target player ID is required."
+          );
+
+          return;
+        }
+
+        send(
+          "submit-action",
+          {
+            actionId:
+              "investigate",
+            targetPlayerId:
+              target,
+          }
+        );
+      }
+    );
+
+    return;
+  }
+
+  if (value === "A") {
+    send(
+      "leave-room"
+    );
+
+    return;
+  }
+
+  if (value === "X") {
+    socket.disconnect();
+
+    return;
+  }
+
+  if (value === "R") {
+    socket.connect();
+
+    return;
+  }
+
+  console.log(
+    "Unknown command"
+  );
+}
+
 rl.on(
   "line",
-  (input) => {
-    const command =
-      input.trim().toLowerCase();
-
-    if (command === "c") {
-      socket.emit(
-        "create-lobby",
-        {
-          playerId,
-          name: playerName,
-        }
-      );
-
-      return;
-    }
-
-    if (command === "j") {
-      rl.question(
-        "Lobby Code: ",
-        (roomId) => {
-          currentRoomId =
-            roomId.trim();
-
-          isReady = false;
-
-          socket.emit(
-            "join-room",
-            {
-              playerId,
-              name: playerName,
-              roomId:
-                currentRoomId,
-            }
-          );
-        }
-      );
-
-      return;
-    }
-
-    if (command === "y") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      isReady =
-        !isReady;
-
-      socket.emit(
-        "set-ready",
-        {
-          roomId:
-            currentRoomId,
-          ready:
-            isReady,
-        }
-      );
-
-      console.log(
-        `Ready: ${isReady}`
-      );
-
-      return;
-    }
-
-    if (command === "k") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      rl.question(
-        "Player ID to kick: ",
-        (targetPlayerId) => {
-          socket.emit(
-            "kick-player",
-            {
-              roomId:
-                currentRoomId,
-              playerId:
-                targetPlayerId.trim(),
-            }
-          );
-        }
-      );
-
-      return;
-    }
-
-    if (command === "m") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      rl.question(
-        "Player ID to promote: ",
-        (targetPlayerId) => {
-          socket.emit(
-            "promote-manager",
-            {
-              roomId:
-                currentRoomId,
-              playerId:
-                targetPlayerId.trim(),
-            }
-          );
-        }
-      );
-
-      return;
-    }
-
-    if (command === "u") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      rl.question(
-        "Manager ID to remove: ",
-        (targetPlayerId) => {
-          socket.emit(
-            "remove-manager",
-            {
-              roomId:
-                currentRoomId,
-              playerId:
-                targetPlayerId.trim(),
-            }
-          );
-        }
-      );
-
-      return;
-    }
-
-    if (command === "s") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      socket.emit(
-        "start-game",
-        {
-          roomId:
-            currentRoomId,
-        }
-      );
-
-      return;
-    }
-
-    if (command === "d") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      socket.emit(
-        "set-game-phase",
-        {
-          roomId:
-            currentRoomId,
-          phase:
-            "INTRODUCTION_DAY",
-        }
-      );
-
-      return;
-    }
-
-    if (command === "n") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      socket.emit(
-        "set-game-phase",
-        {
-          roomId:
-            currentRoomId,
-          phase:
-            "INTRODUCTION_NIGHT",
-        }
-      );
-
-      return;
-    }
-
-    if (command === "1") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      socket.emit(
-        "set-game-phase",
-        {
-          roomId:
-            currentRoomId,
-          phase:
-            "DAY_1",
-        }
-      );
-
-      return;
-    }
-
-    if (command === "2") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      socket.emit(
-        "set-game-phase",
-        {
-          roomId:
-            currentRoomId,
-          phase:
-            "NIGHT_1",
-        }
-      );
-
-      return;
-    }
-
-    if (command === "3") {
-      if (!currentRoomId) {
-        console.log(
-          "You are not in a lobby"
-        );
-
-        return;
-      }
-
-      socket.emit(
-        "set-game-phase",
-        {
-          roomId:
-            currentRoomId,
-          phase:
-            "DAY_2",
-        }
-      );
-
-      return;
-    }
-
-    if (command === "a") {
-      console.log(
-        "Sending abandon..."
-      );
-
-      socket.emit(
-        "leave-room"
-      );
-
-      return;
-    }
-
-    if (command === "x") {
-      console.log(
-        "Disconnecting..."
-      );
-
-      socket.disconnect();
-
-      return;
-    }
-
-    if (command === "r") {
-      console.log(
-        "Reconnecting..."
-      );
-
-      socket.connect();
-
-      return;
-    }
-  }
+  readCommand
 );
 
-socket.connect();

@@ -18,21 +18,58 @@ export class RoleAssignment {
       return [];
     }
 
+    const uniqueRoles = roles.filter(
+      (role) => !role.repeatable
+    );
+
+    const repeatableRoles = roles.filter(
+      (role) => role.repeatable
+    );
+
+    if (
+      players.length > uniqueRoles.length &&
+      repeatableRoles.length === 0
+    ) {
+      return [];
+    }
+
     const rolePool: Role[] = [];
 
-    for (
-      let i = 0;
-      i < players.length;
-      i++
-    ) {
-      const role =
-        roles[i % roles.length];
+    const shuffledUniqueRoles =
+      this.shuffle([
+        ...uniqueRoles,
+      ]);
 
-      if (!role) {
-        continue;
+    for (
+      const role of shuffledUniqueRoles
+    ) {
+      if (
+        rolePool.length >= players.length
+      ) {
+        break;
       }
 
       rolePool.push(role);
+    }
+
+    let repeatableIndex = 0;
+
+    while (
+      rolePool.length < players.length
+    ) {
+      const role =
+        repeatableRoles[
+          repeatableIndex %
+            repeatableRoles.length
+        ];
+
+      if (!role) {
+        return [];
+      }
+
+      rolePool.push(role);
+
+      repeatableIndex++;
     }
 
     this.shuffle(rolePool);
@@ -44,11 +81,8 @@ export class RoleAssignment {
       i < players.length;
       i++
     ) {
-      const player =
-        players[i];
-
-      const role =
-        rolePool[i];
+      const player = players[i];
+      const role = rolePool[i];
 
       if (!player || !role) {
         continue;
@@ -68,12 +102,11 @@ export class RoleAssignment {
 
   private shuffle(
     items: Role[]
-  ): void {
-    const shuffled =
-      [...items];
+  ): Role[] {
+    const result = [...items];
 
     for (
-      let i = shuffled.length - 1;
+      let i = result.length - 1;
       i > 0;
       i--
     ) {
@@ -82,32 +115,18 @@ export class RoleAssignment {
           Math.random() * (i + 1)
         );
 
-      const current =
-        shuffled[i];
-
+      const current = result[i];
       const random =
-        shuffled[randomIndex];
+        result[randomIndex];
 
       if (!current || !random) {
         continue;
       }
 
-      shuffled[i] = random;
-      shuffled[randomIndex] =
-        current;
+      result[i] = random;
+      result[randomIndex] = current;
     }
 
-    for (
-      let i = 0;
-      i < items.length;
-      i++
-    ) {
-      const role =
-        shuffled[i];
-
-      if (role) {
-        items[i] = role;
-      }
-    }
+    return result;
   }
 }

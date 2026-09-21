@@ -12,18 +12,21 @@ export const classicScenario: Scenario = {
       name: "Godfather",
       team: "MAFIA",
       actionType: "NIGHT",
+      actions: ["kill"],
     },
     {
       id: "mafia",
       name: "Mafia",
       team: "MAFIA",
       actionType: "NIGHT",
+      actions: ["kill"],
     },
     {
       id: "citizen",
       name: "Citizen",
       team: "CITIZEN",
       actionType: "NONE",
+      actions: [],
     },
   ],
 
@@ -34,6 +37,7 @@ export const classicScenario: Scenario = {
       name: "Introduction",
       durationSeconds: 60,
       nextPhaseId: "day-1",
+      allowedActions: [],
     },
     {
       id: "day-1",
@@ -41,6 +45,7 @@ export const classicScenario: Scenario = {
       name: "Day 1",
       durationSeconds: 300,
       nextPhaseId: "night-1",
+      allowedActions: [],
     },
     {
       id: "night-1",
@@ -48,6 +53,13 @@ export const classicScenario: Scenario = {
       name: "Night 1",
       durationSeconds: 180,
       nextPhaseId: "day-2",
+      allowedActions: [
+        "kill",
+        "heal",
+        "protect",
+        "investigate",
+        "block",
+      ],
     },
     {
       id: "day-2",
@@ -55,6 +67,7 @@ export const classicScenario: Scenario = {
       name: "Day 2",
       durationSeconds: 300,
       nextPhaseId: "night-2",
+      allowedActions: [],
     },
     {
       id: "night-2",
@@ -62,12 +75,20 @@ export const classicScenario: Scenario = {
       name: "Night 2",
       durationSeconds: 180,
       nextPhaseId: "finished",
+      allowedActions: [
+        "kill",
+        "heal",
+        "protect",
+        "investigate",
+        "block",
+      ],
     },
     {
       id: "finished",
       type: "FINISHED",
       name: "Finished",
       durationSeconds: 0,
+      allowedActions: [],
     },
   ],
 };

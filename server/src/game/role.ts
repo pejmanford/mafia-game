@@ -14,4 +14,6 @@ export type Role = {
   name: string;
   team: RoleTeam;
   actionType: RoleActionType;
+  actions?: string[];
+  repeatable?: boolean;
 };

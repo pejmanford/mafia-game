@@ -1,4 +1,7 @@
 import { GameEngine } from "./game-engine";
+import type {
+  GameEngineEvents,
+} from "./game-engine";
 import type { Room } from "../rooms/room";
 import type { Scenario } from "../scenarios/scenario";
 
@@ -8,19 +11,18 @@ export class GameManager {
 
   createGame(
     room: Room,
-    scenario: Scenario
+    scenario: Scenario,
+    events: GameEngineEvents = {}
   ) {
-    if (
-      this.engines.has(room.id)
-    ) {
+    if (this.engines.has(room.id)) {
       return null;
     }
 
-    const engine =
-      new GameEngine(
-        room,
-        scenario
-      );
+    const engine = new GameEngine(
+      room,
+      scenario,
+      events
+    );
 
     this.engines.set(
       room.id,
@@ -31,14 +33,10 @@ export class GameManager {
   }
 
   getGame(roomId: string) {
-    return this.engines.get(
-      roomId
-    );
+    return this.engines.get(roomId);
   }
 
-  deleteGame(
-    roomId: string
-  ) {
+  deleteGame(roomId: string) {
     const engine =
       this.engines.get(roomId);
 
@@ -53,12 +51,8 @@ export class GameManager {
     );
   }
 
-  hasGame(
-    roomId: string
-  ) {
-    return this.engines.has(
-      roomId
-    );
+  hasGame(roomId: string) {
+    return this.engines.has(roomId);
   }
 
   getGames() {
@@ -71,9 +65,7 @@ export class GameManager {
     return this.engines.size;
   }
 
-  finishGame(
-    roomId: string
-  ) {
+  finishGame(roomId: string) {
     const engine =
       this.engines.get(roomId);
 
