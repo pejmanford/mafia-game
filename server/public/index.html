@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0f19" />
+    <title>مافیا لایف</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- ورود -->
+      <section id="screen-login" class="screen active">
+        <div class="card hero">
+          <div class="brand">
+            <span class="logo">🕵️</span>
+            <div>
+              <h1>مافیا لایف</h1>
+              <p class="muted">بازی آنلاین مافیا • نسخه آلفا</p>
+            </div>
+          </div>
+          <label class="field">
+            <span>نام نمایشی</span>
+            <input id="input-name" maxlength="24" placeholder="مثلاً آرش" autocomplete="nickname" />
+          </label>
+          <button id="btn-enter" class="btn primary block">ورود به بازی</button>
+          <p class="hint">بدون ثبت‌نام؛ برای تست می‌توانید در تب‌های مختلف با نام‌های متفاوت وارد شوید.</p>
+        </div>
+      </section>
+
+      <!-- خانه -->
+      <section id="screen-home" class="screen">
+        <header class="topbar">
+          <div class="brand small">
+            <span class="logo">🕵️</span>
+            <strong>مافیا لایف</strong>
+          </div>
+          <div class="who" id="home-who"></div>
+        </header>
+
+        <div class="card">
+          <h2>شروع بازی</h2>
+          <p class="muted">یک اتاق بسازید و بقیه با کد ۶ رقمی وارد شوند.</p>
+          <div class="row gap">
+            <button id="btn-create" class="btn primary">ساخت اتاق</button>
+            <div class="join-row">
+              <input id="input-code" inputmode="numeric" maxlength="6" placeholder="کد اتاق" />
+              <button id="btn-join" class="btn">ورود به اتاق</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>سناریوهای آلفا</h2>
+          <div id="scenario-list" class="scenario-list"></div>
+        </div>
+      </section>
+
+      <!-- اتاق -->
+      <section id="screen-room" class="screen">
+        <header class="topbar">
+          <div>
+            <div class="room-code">اتاق <span id="room-code">------</span></div>
+            <div class="muted small" id="room-scenario"></div>
+          </div>
+          <button id="btn-leave" class="btn ghost small">خروج</button>
+        </header>
+
+        <div class="layout">
+          <div class="col main">
+            <div class="card" id="phase-card">
+              <div class="phase-head">
+                <span id="phase-badge" class="badge">لابی</span>
+                <span id="phase-timer" class="timer">--</span>
+              </div>
+              <div class="progress"><div id="phase-progress" class="progress-bar"></div></div>
+              <p id="phase-hint" class="muted small"></p>
+            </div>
+
+            <div class="card" id="role-card">
+              <div class="role-head">
+                <div>
+                  <div class="muted small">نقش شما</div>
+                  <div id="role-name" class="role-name">—</div>
+                </div>
+                <span id="role-team" class="pill">—</span>
+              </div>
+              <p id="role-desc" class="muted small"></p>
+              <div id="teammates" class="teammates hidden"></div>
+              <div id="notes" class="notes hidden"></div>
+            </div>
+
+            <div class="card">
+              <h3 id="players-title">بازیکنان</h3>
+              <div id="players" class="players"></div>
+            </div>
+
+            <div class="card hidden" id="scenario-card">
+              <h3>سناریو</h3>
+              <p class="muted small">فقط مالک اتاق می‌تواند سناریو را انتخاب کند.</p>
+              <div id="room-scenarios" class="scenario-list"></div>
+            </div>
+
+            <div class="card" id="actions-card">
+              <h3 id="actions-title">اقدام</h3>
+              <p id="actions-hint" class="muted small"></p>
+              <div id="actions" class="actions"></div>
+            </div>
+          </div>
+
+          <div class="col side">
+            <div class="card grow chat-card">
+              <h3>گفت‌وگو</h3>
+              <div id="chat" class="chat"></div>
+              <form id="chat-form" class="chat-form">
+                <input id="chat-input" maxlength="300" placeholder="پیام..." autocomplete="off" />
+                <button class="btn primary small" type="submit">ارسال</button>
+              </form>
+            </div>
+
+            <div class="card" id="self-card">
+              <h3>وضعیت شما</h3>
+              <div class="row wrap gap-sm">
+                <button id="btn-ready" class="btn primary small">آماده‌ام</button>
+              </div>
+            </div>
+
+            <div class="card hidden" id="owner-card">
+              <h3>مدیریت اتاق</h3>
+              <div class="row wrap gap-sm">
+                <button id="btn-add-bot" class="btn small">+ بات</button>
+                <button id="btn-start" class="btn primary small">شروع بازی</button>
+                <button id="btn-lobby" class="btn ghost small hidden">بازگشت به لابی</button>
+              </div>
+              <div id="kick-list" class="kick-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="toast" class="toast"></div>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

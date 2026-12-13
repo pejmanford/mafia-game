@@ -1,0 +1,21 @@
+{
+  "name": "mafia-life-server",
+  "version": "0.1.0-alpha",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node index.ts",
+    "typecheck": "tsc --noEmit",
+    "sim": "node sim.ts",
+    "test:net": "node integration-test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.3",
+    "socket.io-client": "^4.8.3"
+  }
+}
