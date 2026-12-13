@@ -1,47 +1,82 @@
+/**
+ * A drift-free countdown timer.
+ * setInterval alone accumulates error; this recomputes from a deadline.
+ */
 export class GameTimer {
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private remainingSeconds = 0;
+  private handle: ReturnType<typeof setInterval> | null = null;
+  private deadline = 0;
+  private remaining = 0;
+  private onTick: ((remaining: number) => void) | null = null;
+  private onComplete: (() => void) | null = null;
+  private fired = false;
 
   start(
     seconds: number,
     onTick: (remaining: number) => void,
     onComplete: () => void
-  ) {
+  ): void {
     this.stop();
 
-    this.remainingSeconds = Math.max(0, Math.floor(seconds));
+    this.remaining = Math.max(0, Math.ceil(seconds));
+    this.deadline = Date.now() + this.remaining * 1000;
+    this.onTick = onTick;
+    this.onComplete = onComplete;
+    this.fired = false;
 
-    onTick(this.remainingSeconds);
+    onTick(this.remaining);
 
-    if (this.remainingSeconds <= 0) {
-      onComplete();
+    if (this.remaining <= 0) {
+      this.fireComplete();
+
       return;
     }
 
-    this.timer = setInterval(() => {
-      this.remainingSeconds--;
+    this.handle = setInterval(() => {
+      this.remaining = Math.max(
+        0,
+        Math.ceil((this.deadline - Date.now()) / 1000)
+      );
 
-      onTick(this.remainingSeconds);
+      this.onTick?.(this.remaining);
 
-      if (this.remainingSeconds <= 0) {
+      if (this.remaining <= 0) {
         this.stop();
-        onComplete();
+        this.fireComplete();
       }
-    }, 1000);
+    }, 250);
   }
 
-  stop() {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
+  /** Adds time to the running countdown (used by "extend phase"). */
+  extend(seconds: number): number {
+    if (!this.handle) return this.remaining;
+
+    this.deadline += seconds * 1000;
+    this.remaining = Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000));
+
+    return this.remaining;
+  }
+
+  private fireComplete(): void {
+    if (this.fired) return;
+
+    this.fired = true;
+    this.onComplete?.();
+  }
+
+  stop(): void {
+    if (this.handle) {
+      clearInterval(this.handle);
+      this.handle = null;
     }
   }
 
-  getRemainingSeconds() {
-    return this.remainingSeconds;
+  getRemaining(): number {
+    if (!this.handle) return this.remaining;
+
+    return Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000));
   }
 
-  isRunning() {
-    return this.timer !== null;
+  isRunning(): boolean {
+    return this.handle !== null;
   }
 }

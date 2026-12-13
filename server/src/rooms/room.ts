@@ -1,4 +1,4 @@
-import { Player } from "../players/player";
+import { Player } from "../players/player.ts";
 
 export type GamePhase =
   | "LOBBY"
@@ -6,122 +6,31 @@ export type GamePhase =
   | "DAY"
   | "NIGHT"
   | "VOTE"
-  | "ACTION"
-  | "SPECIAL"
   | "FINISHED";
 
-export type LobbyMemberType =
-  | "PLAYER"
-  | "OBSERVER";
-
 export class Room {
-  public players: Player[] = [];
+  players: Player[] = [];
+  observers: Player[] = [];
+  managers: string[] = [];
+  ownerId: string | null = null;
 
-  public observers: Player[] = [];
+  phase: GamePhase = "LOBBY";
+  scenarioId: string | null = null;
+  readonly code: string;
+  maxPlayers: number;
+  maxObservers = 10;
 
-  public managers: string[] = [];
-
-  public ownerId: string | null = null;
-
-  public gamePhase: GamePhase = "LOBBY";
-
-  public scenarioId: string | null = null;
-
-  public maxPlayers: number;
-
-  public maxObservers = 3;
-
-  constructor(
-    public id: string,
-    maxPlayers: number = 30
-  ) {
+  constructor(code: string, maxPlayers = 30) {
+    this.code = code;
     this.maxPlayers = maxPlayers;
   }
 
-  setOwner(playerId: string) {
-    if (this.ownerId !== null) {
-      return false;
-    }
+  // ---------- lobby membership ----------
 
-    const player = this.getPlayer(playerId);
-
-    if (!player) {
-      return false;
-    }
-
-    this.ownerId = playerId;
-
-    return true;
-  }
-
-  isOwner(playerId: string) {
-    return this.ownerId === playerId;
-  }
-
-  addManager(playerId: string) {
-    if (this.isOwner(playerId)) {
-      return false;
-    }
-
-    if (this.managers.includes(playerId)) {
-      return false;
-    }
-
-    const player = this.getPlayer(playerId);
-
-    if (!player) {
-      return false;
-    }
-
-    if (this.isObserver(playerId)) {
-      return false;
-    }
-
-    this.managers.push(playerId);
-
-    return true;
-  }
-
-  removeManager(playerId: string) {
-    if (!this.managers.includes(playerId)) {
-      return false;
-    }
-
-    this.managers =
-      this.managers.filter(
-        (id) => id !== playerId
-      );
-
-    return true;
-  }
-
-  isManager(playerId: string) {
-    return this.managers.includes(playerId);
-  }
-
-  isLobbyManager(playerId: string) {
-    return (
-      this.isOwner(playerId) ||
-      this.isManager(playerId)
-    );
-  }
-
-  addPlayer(player: Player) {
-    if (this.players.length >= this.maxPlayers) {
-      return false;
-    }
-
-    if (this.isObserver(player.id)) {
-      return false;
-    }
-
-    if (
-      this.players.some(
-        (existingPlayer) => existingPlayer.id === player.id
-      )
-    ) {
-      return false;
-    }
+  addPlayer(player: Player): boolean {
+    if (this.players.length >= this.maxPlayers) return false;
+    if (this.getObserver(player.id)) return false;
+    if (this.getPlayer(player.id)) return false;
 
     this.players.push(player);
 
@@ -132,224 +41,131 @@ export class Room {
     return true;
   }
 
-  removePlayer(playerId: string) {
-    this.players =
-      this.players.filter(
-        (player) => player.id !== playerId
-      );
+  addObserver(player: Player): boolean {
+    if (this.observers.length >= this.maxObservers) return false;
+    if (this.getPlayer(player.id)) return false;
+    if (this.getObserver(player.id)) return false;
 
+    this.observers.push(player);
+
+    return true;
+  }
+
+  removePlayer(playerId: string): boolean {
+    const before = this.players.length;
+
+    this.players = this.players.filter((player) => player.id !== playerId);
     this.removeManager(playerId);
 
     if (this.ownerId === playerId) {
-      this.ownerId = null;
+      this.ownerId = this.players[0]?.id ?? null;
     }
+
+    return this.players.length !== before;
   }
 
-  kickPlayer(playerId: string) {
-    if (this.isOwner(playerId)) {
-      return false;
-    }
+  removeObserver(playerId: string): boolean {
+    const before = this.observers.length;
 
-    const player = this.getPlayer(playerId);
+    this.observers = this.observers.filter((player) => player.id !== playerId);
 
-    if (!player) {
-      return false;
-    }
+    return this.observers.length !== before;
+  }
 
-    this.removePlayer(playerId);
+  getPlayer(playerId: string): Player | undefined {
+    return this.players.find((player) => player.id === playerId);
+  }
+
+  getObserver(playerId: string): Player | undefined {
+    return this.observers.find((observer) => observer.id === playerId);
+  }
+
+  getMember(playerId: string): Player | undefined {
+    return this.getPlayer(playerId) ?? this.getObserver(playerId);
+  }
+
+  isOwner(playerId: string): boolean {
+    return this.ownerId === playerId;
+  }
+
+  addManager(playerId: string): boolean {
+    if (this.isOwner(playerId)) return false;
+    if (this.managers.includes(playerId)) return false;
+    if (!this.getPlayer(playerId)) return false;
+
+    this.managers.push(playerId);
 
     return true;
   }
 
-  getPlayer(playerId: string) {
-    return this.players.find(
-      (player) => player.id === playerId
-    );
+  removeManager(playerId: string): boolean {
+    const before = this.managers.length;
+
+    this.managers = this.managers.filter((id) => id !== playerId);
+
+    return this.managers.length !== before;
   }
 
-  addObserver(player: Player) {
-    if (this.observers.length >= this.maxObservers) {
-      return false;
-    }
-
-    if (
-      this.players.some(
-        (existingPlayer) => existingPlayer.id === player.id
-      )
-    ) {
-      return false;
-    }
-
-    if (
-      this.observers.some(
-        (observer) => observer.id === player.id
-      )
-    ) {
-      return false;
-    }
-
-    this.observers.push(player);
-
-    return true;
+  isManager(playerId: string): boolean {
+    return this.managers.includes(playerId);
   }
 
-  removeObserver(playerId: string) {
-    const observer =
-      this.getObserver(playerId);
-
-    if (!observer) {
-      return null;
-    }
-
-    this.observers =
-      this.observers.filter(
-        (player) => player.id !== playerId
-      );
-
-    return observer;
+  isLobbyManager(playerId: string): boolean {
+    return this.isOwner(playerId) || this.isManager(playerId);
   }
 
-  getObserver(playerId: string) {
-    return this.observers.find(
-      (observer) => observer.id === playerId
-    );
+  // ---------- ready state ----------
+
+  getNotReadyPlayers(): Player[] {
+    return this.players.filter((player) => !player.ready);
   }
 
-  isObserver(playerId: string) {
-    return this.observers.some(
-      (observer) => observer.id === playerId
-    );
-  }
-
-  convertPlayerToObserver(
-    playerId: string
-  ) {
-    const player =
-      this.getPlayer(playerId);
-
-    if (!player) {
-      return null;
-    }
-
-    if (this.isOwner(playerId)) {
-      return null;
-    }
-
-    if (this.isManager(playerId)) {
-      return null;
-    }
-
-    if (
-      this.observers.length >=
-      this.maxObservers
-    ) {
-      return null;
-    }
-
-    this.players =
-      this.players.filter(
-        (existingPlayer) =>
-          existingPlayer.id !== playerId
-      );
-
-    this.removeManager(playerId);
-
-    player.ready = false;
-
-    this.observers.push(player);
-
-    return player;
-  }
-
-  convertObserverToPlayer(
-    playerId: string
-  ) {
-    const observer =
-      this.getObserver(playerId);
-
-    if (!observer) {
-      return null;
-    }
-
-    if (
-      this.players.length >=
-      this.maxPlayers
-    ) {
-      return null;
-    }
-
-    this.removeObserver(playerId);
-
-    observer.status = "LOBBY";
-    observer.ready = false;
-
-    this.players.push(observer);
-
-    return observer;
-  }
-
-  canManageLobby(playerId: string) {
+  areAllPlayersReady(): boolean {
     return (
-      this.isOwner(playerId) ||
-      this.isManager(playerId)
+      this.players.length > 0 &&
+      this.players.every((player) => player.ready)
     );
   }
 
-  getLobbyPlayers() {
-    return this.players.filter(
-      (player) =>
-        player.status === "LOBBY"
-    );
+  // ---------- game state ----------
+
+  getAlivePlayers(): Player[] {
+    return this.players.filter((player) => player.alive && player.status === "PLAYING");
   }
 
-  getGamePlayers() {
-    return this.players.filter(
-      (player) =>
-        player.status === "PLAYING"
-    );
+  getAliveMafia(): Player[] {
+    return this.getAlivePlayers().filter((player) => player.team === "MAFIA");
   }
 
-  getAbandonedPlayers() {
-    return this.players.filter(
-      (player) =>
-        player.status === "ABANDONED"
-    );
+  getAliveCitizens(): Player[] {
+    return this.getAlivePlayers().filter((player) => player.team === "CITIZEN");
   }
 
-  getNotReadyPlayers() {
-    return this.getLobbyPlayers().filter(
-      (player) => !player.ready
-    );
+  getAlivePlayersByTeam(team: string): Player[] {
+    return this.getAlivePlayers().filter((player) => player.team === team);
   }
 
-  areAllPlayersReady() {
-    const lobbyPlayers =
-      this.getLobbyPlayers();
-
-    if (
-      lobbyPlayers.length === 0
-    ) {
-      return false;
-    }
-
-    return lobbyPlayers.every(
-      (player) => player.ready
-    );
-  }
-
-  setPhase(
-    phase: GamePhase
-  ) {
-    this.gamePhase = phase;
-  }
-
-  returnAllPlayersToLobby() {
-    for (
-      const player of this.players
-    ) {
+  resetForNewGame(): void {
+    for (const player of this.players) {
       player.returnToLobby();
     }
 
-    this.setPhase("LOBBY");
+    this.managers = [];
+    this.phase = "LOBBY";
+  }
+
+  /** Public state shared with everyone in the room. */
+  toState(scenarioName?: string) {
+    return {
+      code: this.code,
+      phase: this.phase,
+      scenarioId: this.scenarioId,
+      scenarioName: scenarioName ?? null,
+      maxPlayers: this.maxPlayers,
+      ownerId: this.ownerId,
+      managers: [...this.managers],
+      players: this.players.map((player) => player.toState(this)),
+      observers: this.observers.map((observer) => observer.toState(this)),
+    };
   }
 }
