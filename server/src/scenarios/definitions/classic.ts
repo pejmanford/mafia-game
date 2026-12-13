@@ -17,6 +17,7 @@ export const classicScenario: Scenario = {
   minPlayers: 5,
   maxPlayers: 30,
   timing: defaultTiming,
+  multiVote: true,
   buildDeck: (playerCount) => {
     const mafia = mafiaCountFor(playerCount);
     const roles: string[] = ["godfather"];

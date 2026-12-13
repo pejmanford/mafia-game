@@ -18,6 +18,7 @@ export const sherlockScenario: Scenario = {
   minPlayers: 8,
   maxPlayers: 30,
   timing: defaultTiming,
+  multiVote: true,
   buildDeck: (playerCount) => {
     const mafia = mafiaCountFor(playerCount);
     const roles: string[] = ["godfather"];

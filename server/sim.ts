@@ -210,7 +210,7 @@ function botVoteOne(room: Room, engine: GameEngine, player: Player): void {
     }
   }
 
-  engine.submitVote(player.id, target?.id ?? null);
+  if (target) engine.submitVote(player.id, target.id);
 }
 
 const results: Outcome[] = [];

@@ -7,6 +7,7 @@ import type {
   GamePhase,
   NightAction,
   NightSummary,
+  TurnOrder,
   VoteRecord,
   VoteResult,
   Winner,
@@ -23,7 +24,12 @@ export type EngineEvents = {
   onPhaseEnd?: (phase: GamePhase) => void;
   onNightResult?: (summary: NightSummary) => void;
   onVoteResult?: (result: VoteResult) => void;
-  onChat?: (fromId: string, fromName: string, text: string) => void;
+  /** Emitted whenever the speaking/voting turn moves to another player. */
+  onTurn?: (info: {
+    order: string[];
+    currentPlayerId: string | null;
+    seconds: number;
+  }) => void;
   onGameOver?: (info: {
     winner: Winner;
     winnerName: string;
@@ -37,6 +43,19 @@ export type ActionResult = {
   message?: string;
 };
 
+/**
+ * Phase order, matching a hosted game:
+ *
+ *   ROLE_REVEAL   roles are dealt, everyone just reads their card
+ *   MEETING_DAY   turn-based introductions, freshly shuffled speaker order
+ *   MEETING_NIGHT mafia opens eyes; no kill, no vote
+ *   NIGHT         night actions
+ *   DAY           turn-based discussion, fresh shuffled order each day
+ *   VOTE          voting follows the same order the day used
+ *   → back to NIGHT
+ *
+ * There is deliberately no vote after the meeting night.
+ */
 export class GameEngine {
   readonly timer = new GameTimer();
   readonly room: Room;
@@ -44,18 +63,23 @@ export class GameEngine {
   /** Multiplier applied to every phase duration (tests use a small value). */
   readonly timingScale: number;
 
-  phase: GamePhase = "INTRODUCTION";
-  phaseLabel = "شب معارفه";
+  phase: GamePhase = "ROLE_REVEAL";
+  phaseLabel = "پخش نقش";
   phaseSeconds = 0;
   roundNumber = 1;
   winner: Winner = null;
   startedAt = Date.now();
+  turn: TurnOrder = { order: [], currentPlayerId: null, turnEndsAt: null };
 
   private events: EngineEvents;
   private nightActions = new Map<string, NightAction>();
-  private votes = new Map<string, string | null>();
+  private votes = new Map<string, Set<string>>();
   private lastSavedId: string | null = null;
-  private usedCharges = new Map<string, number>();
+  private turnTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Speaking order of the current day, reused by its vote. */
+  private dayOrder: string[] = [];
+  /** Rounds in a row where voting failed to eliminate anyone. */
+  private stalledRounds = 0;
 
   constructor(
     room: Room,
@@ -93,7 +117,7 @@ export class GameEngine {
 
   // ---------------------------------------------------------------- start
 
-  /** Assigns roles and starts the introduction night. */
+  /** Deals roles and opens the role-reveal phase. */
   start(): ActionResult {
     const players = this.room.players;
 
@@ -131,42 +155,90 @@ export class GameEngine {
       player.charges = role.maxUses ?? Infinity;
     }
 
-    this.startIntroduction();
+    this.startRoleReveal();
 
     return { ok: true };
   }
 
   // ------------------------------------------------------------ turn flow
 
-  private startIntroduction(): void {
-    this.phase = "INTRODUCTION";
-    this.roundNumber = 1;
-    this.phaseLabel = "شب معارفه";
-    this.phaseSeconds = this.seconds(this.scenario.timing.introSeconds);
+  private startRoleReveal(): void {
+    this.clearTurn();
+    this.phase = "ROLE_REVEAL";
+    this.phaseLabel = "پخش نقش";
+    this.phaseSeconds = this.seconds(this.scenario.timing.revealSeconds);
+    this.room.phase = "ROLE_REVEAL";
 
     this.events.onPhaseStart?.({
-      phase: "INTRODUCTION",
+      phase: "ROLE_REVEAL",
       label: this.phaseLabel,
       seconds: this.phaseSeconds,
       roundNumber: 1,
     });
 
-    this.room.phase = "INTRODUCTION";
+    this.runPhase(
+      (remaining) => this.events.onPhaseTick?.(remaining),
+      () => this.startMeetingDay()
+    );
+  }
+
+  /** Introductions by seat, in a freshly shuffled order. */
+  private startMeetingDay(): void {
+    this.clearTurn();
+    this.phase = "MEETING_DAY";
+    this.phaseLabel = "روز معارفه";
+    this.phaseSeconds = this.seconds(this.scenario.timing.meetingDaySeconds);
+    this.room.phase = "MEETING_DAY";
+
+    this.events.onPhaseStart?.({
+      phase: "MEETING_DAY",
+      label: this.phaseLabel,
+      seconds: this.phaseSeconds,
+      roundNumber: 1,
+    });
+
+    this.beginTurnOrder();
 
     this.runPhase(
       (remaining) => this.events.onPhaseTick?.(remaining),
-      () => this.startNight()
+      () => this.startMeetingNight()
+    );
+  }
+
+  /** Mafia opens eyes and recognises each other. No kill, no vote. */
+  private startMeetingNight(): void {
+    this.clearTurn();
+    this.phase = "MEETING_NIGHT";
+    this.phaseLabel = "شب معارفه";
+    this.phaseSeconds = this.seconds(this.scenario.timing.meetingNightSeconds);
+    this.room.phase = "MEETING_NIGHT";
+
+    this.events.onPhaseStart?.({
+      phase: "MEETING_NIGHT",
+      label: this.phaseLabel,
+      seconds: this.phaseSeconds,
+      roundNumber: 1,
+    });
+
+    this.runPhase(
+      (remaining) => this.events.onPhaseTick?.(remaining),
+      () => {
+        // No vote after the meeting night: straight to day one.
+        this.roundNumber = 1;
+        this.startDay();
+      }
     );
   }
 
   private startNight(): void {
     if (this.winner) return;
 
+    this.clearTurn();
     this.phase = "NIGHT";
-    this.roundNumber = Math.max(1, this.roundNumber);
     this.phaseLabel = `شب ${this.roundNumber}`;
     this.phaseSeconds = this.seconds(this.scenario.timing.nightSeconds);
     this.nightActions.clear();
+    this.room.phase = "NIGHT";
 
     this.events.onPhaseStart?.({
       phase: "NIGHT",
@@ -174,8 +246,6 @@ export class GameEngine {
       seconds: this.phaseSeconds,
       roundNumber: this.roundNumber,
     });
-
-    this.room.phase = "NIGHT";
 
     this.runPhase(
       (remaining) => this.events.onPhaseTick?.(remaining),
@@ -186,9 +256,14 @@ export class GameEngine {
   private startDay(): void {
     if (this.winner) return;
 
+    this.clearTurn();
     this.phase = "DAY";
     this.phaseLabel = `روز ${this.roundNumber}`;
     this.phaseSeconds = this.seconds(this.scenario.timing.daySeconds);
+    this.room.phase = "DAY";
+
+    // Fresh shuffled speaking order each day; voting reuses it.
+    this.dayOrder = this.beginTurnOrder();
 
     this.events.onPhaseStart?.({
       phase: "DAY",
@@ -196,8 +271,6 @@ export class GameEngine {
       seconds: this.phaseSeconds,
       roundNumber: this.roundNumber,
     });
-
-    this.room.phase = "DAY";
 
     this.runPhase(
       (remaining) => this.events.onPhaseTick?.(remaining),
@@ -208,10 +281,19 @@ export class GameEngine {
   private startVote(): void {
     if (this.winner) return;
 
+    this.clearTurn();
     this.phase = "VOTE";
     this.phaseLabel = `رأی‌گیری روز ${this.roundNumber}`;
     this.phaseSeconds = this.seconds(this.scenario.timing.voteSeconds);
+    this.room.phase = "VOTE";
     this.votes.clear();
+
+    // Voting follows the order people spoke in today.
+    this.turn = {
+      order: [...this.dayOrder],
+      currentPlayerId: this.dayOrder[0] ?? null,
+      turnEndsAt: null,
+    };
 
     this.events.onPhaseStart?.({
       phase: "VOTE",
@@ -220,7 +302,13 @@ export class GameEngine {
       roundNumber: this.roundNumber,
     });
 
-    this.room.phase = "VOTE";
+    this.events.onTurn?.({
+      order: this.turn.order,
+      currentPlayerId: this.turn.currentPlayerId,
+      seconds: this.phaseSeconds,
+    });
+
+    this.scheduleVoteTurns();
 
     this.runPhase(
       (remaining) => this.events.onPhaseTick?.(remaining),
@@ -228,13 +316,133 @@ export class GameEngine {
     );
   }
 
+  // ------------------------------------------------------------- turn order
+
+  /**
+   * Shuffles the living players into a speaker order and starts the rotation.
+   * Returns the order so the vote phase can reuse it.
+   */
+  private beginTurnOrder(): string[] {
+    const order = this.shuffle(
+      this.room.getAlivePlayers().map((player) => player.id)
+    );
+
+    this.turn = {
+      order,
+      currentPlayerId: order[0] ?? null,
+      turnEndsAt: null,
+    };
+
+    this.scheduleTurnAdvance(0);
+
+    return order;
+  }
+
+  /**
+   * Moves the spotlight to the next speaker every turnSeconds, until the order
+   * runs out. The phase timer keeps running independently.
+   */
+  private scheduleTurnAdvance(startIndex: number): void {
+    if (this.turnTimer) {
+      clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
+
+    if (this.timingScale < 0.02) return;
+
+    const perTurn = this.seconds(this.scenario.timing.turnSeconds) * 1000;
+
+    const run = (position: number) => {
+      if (this.winner) return;
+      if (this.phase !== "MEETING_DAY" && this.phase !== "DAY") return;
+
+      const order = this.turn.order;
+
+      if (position >= order.length) {
+        this.turn = { ...this.turn, currentPlayerId: null, turnEndsAt: null };
+        this.events.onTurn?.({
+          order,
+          currentPlayerId: null,
+          seconds: 0,
+        });
+
+        return;
+      }
+
+      this.turn = {
+        order,
+        currentPlayerId: order[position] ?? null,
+        turnEndsAt: Date.now() + perTurn,
+      };
+
+      this.events.onTurn?.({
+        order,
+        currentPlayerId: this.turn.currentPlayerId,
+        seconds: perTurn / 1000,
+      });
+
+      this.turnTimer = setTimeout(() => run(position + 1), perTurn);
+    };
+
+    run(startIndex);
+  }
+
+  /** Voting uses the same order as the day, one voter at a time. */
+  private scheduleVoteTurns(): void {
+    if (this.turnTimer) {
+      clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
+
+    if (this.timingScale < 0.02) return;
+
+    const order = [...this.dayOrder];
+    const perTurn = Math.max(
+      1,
+      Math.floor(this.phaseSeconds / Math.max(1, order.length))
+    );
+
+    const run = (position: number) => {
+      if (this.winner) return;
+      if (this.phase !== "VOTE") return;
+
+      if (position >= order.length) {
+        this.turn = { ...this.turn, currentPlayerId: null, turnEndsAt: null };
+
+        return;
+      }
+
+      this.turn = {
+        order,
+        currentPlayerId: order[position] ?? null,
+        turnEndsAt: Date.now() + perTurn * 1000,
+      };
+
+      this.events.onTurn?.({
+        order,
+        currentPlayerId: this.turn.currentPlayerId,
+        seconds: perTurn,
+      });
+
+      this.turnTimer = setTimeout(() => run(position + 1), perTurn * 1000);
+    };
+
+    run(0);
+  }
+
+  private clearTurn(): void {
+    if (this.turnTimer) {
+      clearTimeout(this.turnTimer);
+      this.turnTimer = null;
+    }
+
+    this.turn = { order: [], currentPlayerId: null, turnEndsAt: null };
+  }
+
   // ------------------------------------------------------------ night acts
 
   /** Validates and records a night action. */
-  submitNightAction(
-    actorId: string,
-    targetId: string
-  ): ActionResult {
+  submitNightAction(actorId: string, targetId: string): ActionResult {
     if (this.phase !== "NIGHT") {
       return { ok: false, error: "الان فاز شب نیست." };
     }
@@ -319,19 +527,13 @@ export class GameEngine {
     const mafiaTarget = this.pickMajority(mafiaVotes);
 
     if (mafiaTarget) {
-      const capoAlive = this.room
-        .getAliveMafia()
-        .some((player) => player.roleId === "capo");
-
-      const capoIsKiller =
-        capoAlive &&
-        Array.from(this.nightActions.entries()).some(([actorId, action]) => {
+      const capoIsKiller = Array.from(this.nightActions.entries()).some(
+        ([actorId, action]) => {
           const actor = this.room.getPlayer(actorId);
 
-          return (
-            actor?.roleId === "capo" && action.targetId === mafiaTarget
-          );
-        });
+          return actor?.roleId === "capo" && action.targetId === mafiaTarget;
+        }
+      );
 
       kills.push({
         targetId: mafiaTarget,
@@ -367,10 +569,7 @@ export class GameEngine {
       if (role.nightAction === "SHOOT" || role.nightAction === "KILL") {
         kills.push({
           targetId: action.targetId,
-          cause:
-            role.nightAction === "SHOOT"
-              ? `شلیک ${role.name}`
-              : `شلیک ${role.name}`,
+          cause: `شلیک ${role.name}`,
           unavoidable: false,
           priority: role.nightPriority ?? 20,
         });
@@ -396,9 +595,7 @@ export class GameEngine {
         );
       } else {
         const shownRole =
-          target.roleId === "godfather"
-            ? "citizen"
-            : target.roleId ?? "";
+          target.roleId === "godfather" ? "citizen" : target.roleId ?? "";
 
         const revealed = getRole(shownRole);
         const isMafia = revealed?.team === "MAFIA";
@@ -419,7 +616,6 @@ export class GameEngine {
       if (!actor || !role?.maxUses) continue;
 
       actor.charges -= 1;
-      this.usedCharges.set(actorId, (this.usedCharges.get(actorId) ?? 0) + 1);
     }
 
     // Apply deaths: sort by priority, doctor saves unless unavoidable.
@@ -470,12 +666,14 @@ export class GameEngine {
 
     if (this.checkWin()) return;
 
+    this.roundNumber += 1;
     this.startDay();
   }
 
   // ------------------------------------------------------------- voting
 
-  submitVote(voterId: string, targetId: string | null): ActionResult {
+  /** Records one vote. Multi-vote scenarios accept several targets per voter. */
+  submitVote(voterId: string, targetId: string): ActionResult {
     if (this.phase !== "VOTE") {
       return { ok: false, error: "الان فاز رأی‌گیری نیست." };
     }
@@ -486,17 +684,65 @@ export class GameEngine {
       return { ok: false, error: "شما در بازی زنده نیستید." };
     }
 
-    if (targetId !== null) {
-      const target = this.room.getPlayer(targetId);
+    const target = this.room.getPlayer(targetId);
 
-      if (!target || !target.alive) {
-        return { ok: false, error: "هدف رأی معتبر نیست." };
-      }
+    if (!target || !target.alive) {
+      return { ok: false, error: "هدف رأی معتبر نیست." };
     }
 
-    this.votes.set(voterId, targetId);
+    if (target.id === voter.id) {
+      return { ok: false, error: "نمی‌توانید به خودتان رأی بدهید." };
+    }
 
-    return { ok: true, message: "رأی شما ثبت شد." };
+    const current = this.votes.get(voterId) ?? new Set<string>();
+
+    if (!this.scenario.multiVote && current.size >= 1) {
+      return {
+        ok: false,
+        error: "در این سناریو هر بازیکن فقط یک رأی دارد.",
+      };
+    }
+
+    if (current.has(targetId)) {
+      return { ok: false, error: "قبلاً به این بازیکن رأی داده‌اید." };
+    }
+
+    current.add(targetId);
+    this.votes.set(voterId, current);
+
+    return {
+      ok: true,
+      message: this.scenario.multiVote
+        ? `رأی شما به ${target.name} ثبت شد.`
+        : "رأی شما ثبت شد.",
+    };
+  }
+
+  /** Withdraws one vote (or all of them when targetId is omitted). */
+  cancelVote(voterId: string, targetId?: string): ActionResult {
+    if (this.phase !== "VOTE") {
+      return { ok: false, error: "الان فاز رأی‌گیری نیست." };
+    }
+
+    if (!targetId) {
+      this.votes.delete(voterId);
+
+      return { ok: true, message: "همه رأی‌های شما لغو شد." };
+    }
+
+    const current = this.votes.get(voterId);
+
+    if (!current) {
+      return { ok: false, error: "رأی ثبت‌شده‌ای ندارید." };
+    }
+
+    current.delete(targetId);
+
+    if (current.size === 0) {
+      this.votes.delete(voterId);
+    }
+
+    return { ok: true, message: "رأی شما لغو شد." };
   }
 
   resolveVote(): void {
@@ -505,22 +751,28 @@ export class GameEngine {
     const records: VoteRecord[] = [];
     const tally = new Map<string, number>();
 
-    for (const [voterId, targetId] of this.votes) {
+    for (const [voterId, targets] of this.votes) {
       const voter = this.room.getPlayer(voterId);
-      const target = targetId ? this.room.getPlayer(targetId) : undefined;
 
       if (!voter?.alive) continue;
+
+      const names: string[] = [];
+
+      for (const targetId of targets) {
+        const target = this.room.getPlayer(targetId);
+
+        if (!target?.alive) continue;
+
+        names.push(target.name);
+        tally.set(targetId, (tally.get(targetId) ?? 0) + 1);
+      }
 
       records.push({
         voterId,
         voterName: voter.name,
-        targetId: targetId,
-        targetName: target?.name ?? null,
+        targetIds: [...targets],
+        targetNames: names,
       });
-
-      if (targetId) {
-        tally.set(targetId, (tally.get(targetId) ?? 0) + 1);
-      }
     }
 
     let max = 0;
@@ -543,10 +795,23 @@ export class GameEngine {
 
     if (eliminated && eliminated.alive) {
       eliminated.alive = false;
+      this.stalledRounds = 0;
+    } else {
+      // No one left the game this round; repeated stalls end it.
+      this.stalledRounds += 1;
     }
+
+    const ranked = [...tally.entries()]
+      .map(([playerId, count]) => ({
+        playerId,
+        name: this.room.getPlayer(playerId)?.name ?? "",
+        count,
+      }))
+      .sort((a, b) => b.count - a.count);
 
     const result: VoteResult = {
       votes: records,
+      tally: ranked,
       eliminatedId: eliminated?.id ?? null,
       eliminatedName: eliminated?.name ?? null,
       tie,
@@ -559,7 +824,13 @@ export class GameEngine {
 
     if (this.checkWin()) return;
 
-    this.roundNumber += 1;
+    // Three votes in a row that removed nobody means the table is deadlocked.
+    if (this.stalledRounds >= 3) {
+      this.finish("MAFIA");
+
+      return;
+    }
+
     this.startNight();
   }
 
@@ -575,9 +846,16 @@ export class GameEngine {
 
     if (mafia.length === 0 && neutrals.length === 0) {
       winner = "CITIZEN";
-    } else if (mafia.length === 0 && citizens.length === 0 && neutrals.length === 1) {
+    } else if (
+      mafia.length === 0 &&
+      citizens.length === 0 &&
+      neutrals.length === 1
+    ) {
       winner = "NEUTRAL";
-    } else if (mafia.length > 0 && mafia.length >= citizens.length + neutrals.length) {
+    } else if (
+      mafia.length > 0 &&
+      mafia.length >= citizens.length + neutrals.length
+    ) {
       winner = "MAFIA";
     }
 
@@ -590,6 +868,7 @@ export class GameEngine {
 
   finish(winner: Winner): void {
     this.timer.stop();
+    this.clearTurn();
     this.phase = "FINISHED";
     this.winner = winner;
 
@@ -637,8 +916,10 @@ export class GameEngine {
     return this.room.getAliveMafia().map((player) => player.name);
   }
 
-  /** Mafia teammates visible to a mafia member during introduction/night. */
-  getTeammates(player: Player): { id: string; name: string; roleName: string }[] {
+  /** Mafia teammates, visible during the meeting night and afterwards. */
+  getTeammates(
+    player: Player
+  ): { id: string; name: string; roleName: string }[] {
     if (player.team !== "MAFIA") return [];
 
     return this.room.players
@@ -671,20 +952,29 @@ export class GameEngine {
   }
 
   hasVoted(playerId: string): boolean {
-    return this.votes.has(playerId);
+    return (this.votes.get(playerId)?.size ?? 0) > 0;
   }
 
-  /** Live tally of the running vote, used by bot bandwagon logic. */
+  /** Targets this voter already picked in the running vote. */
+  getVotesBy(playerId: string): string[] {
+    return [...(this.votes.get(playerId) ?? [])];
+  }
+
   getVoteTally(): Map<string, number> {
     const tally = new Map<string, number>();
 
-    for (const targetId of this.votes.values()) {
-      if (!targetId) continue;
-
-      tally.set(targetId, (tally.get(targetId) ?? 0) + 1);
+    for (const targets of this.votes.values()) {
+      for (const targetId of targets) {
+        tally.set(targetId, (tally.get(targetId) ?? 0) + 1);
+      }
     }
 
     return tally;
+  }
+
+  /** Whose turn it is to speak or vote, if a turn order is active. */
+  getCurrentTurn(): TurnOrder {
+    return this.turn;
   }
 
   private pickMajority(values: string[]): string | null {
@@ -708,7 +998,8 @@ export class GameEngine {
       }
     }
 
-    const choice = winners[Math.floor(Math.random() * winners.length)] ?? null;
+    const choice =
+      winners[Math.floor(Math.random() * winners.length)] ?? null;
 
     return choice;
   }

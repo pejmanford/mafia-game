@@ -165,21 +165,31 @@ function createEngine(room: Room, timingScale = 1): GameEngine {
           roundNumber: info.roundNumber,
         });
 
-        if (info.phase === "INTRODUCTION") {
-          log(room, "شب معارفه آغاز شد. اعضای مافیا هم‌تیمی‌های خود را می‌بینند.");
+        if (info.phase === "ROLE_REVEAL") {
+          log(room, "نقش‌ها پخش شد. کارت نقش خود را ببینید.");
+        } else if (info.phase === "MEETING_DAY") {
+          log(
+            room,
+            "روز معارفه آغاز شد. هر بازیکن به نوبت خودش را معرفی می‌کند."
+          );
+        } else if (info.phase === "MEETING_NIGHT") {
+          log(
+            room,
+            "شب معارفه آغاز شد. مافیا چشم باز می‌کند و هم‌تیمی‌ها را می‌شناسد."
+          );
         } else if (info.phase === "NIGHT") {
           log(room, `${info.label} آغاز شد. اقدام‌های شبانه را ثبت کنید.`);
         } else if (info.phase === "DAY") {
-          log(room, `${info.label} آغاز شد. درباره اتفاقات شب بحث کنید.`);
+          log(room, `${info.label} آغاز شد. به نوبت صحبت کنید.`);
         } else if (info.phase === "VOTE") {
-          log(room, `${info.label} آغاز شد. به یک نفر رأی بدهید.`);
+          log(room, `${info.label} آغاز شد. به نوبت رأی بدهید.`);
         }
 
         pushRoom(room);
         pushAllPrivate(room);
 
         // Bots: night actions when the night opens, votes when voting opens.
-        if (info.phase === "NIGHT" || info.phase === "INTRODUCTION") {
+        if (info.phase === "NIGHT") {
           const current = engines.get(room.code);
 
           if (current) {
@@ -197,6 +207,12 @@ function createEngine(room: Room, timingScale = 1): GameEngine {
             }, Math.min(2_500, info.seconds * 400));
           }
         }
+      },
+
+      onTurn: (info) => {
+        io.to(room.code).emit("turn", info);
+        pushRoom(room);
+        pushAllPrivate(room);
       },
 
       onPhaseTick: (remaining) => {
@@ -269,7 +285,7 @@ function pickRandom<T>(items: T[]): T | undefined {
 }
 
 function runBotNight(room: Room, engine: GameEngine): void {
-  if (engine.phase !== "NIGHT" && engine.phase !== "INTRODUCTION") return;
+  if (engine.phase !== "NIGHT") return;
 
   for (const bot of room.players.filter((player) => player.isBot && player.alive)) {
     if (!engine.canActAtNight(bot)) continue;
@@ -301,27 +317,40 @@ function runBotNight(room: Room, engine: GameEngine): void {
 }
 
 /**
- * Bots vote one by one so each sees the previous tallies. Voting all at once
- * made bandwagons impossible and handed every game to the mafia.
+ * Bots vote one by one so each sees the previous tallies, and they honour the
+ * turn order: a bot only votes once it is actually its turn.
  */
-function scheduleBotVotes(room: Room, engine: GameEngine, totalSeconds: number): void {
-  const bots = room.players.filter((player) => player.isBot && player.alive);
+function scheduleBotVotes(
+  room: Room,
+  engine: GameEngine,
+  totalSeconds: number
+): void {
+  const order = engine.getCurrentTurn().order;
+  const bots = order
+    .map((id) => room.getPlayer(id))
+    .filter((player): player is Player => Boolean(player?.isBot && player.alive));
 
   if (bots.length === 0) return;
 
-  // Spread votes across the first ~60% of the voting window.
-  const window = Math.max(600, totalSeconds * 600);
-  const step = Math.min(900, window / bots.length);
+  const perTurn = Math.max(
+    400,
+    Math.min(1_500, (totalSeconds * 1000) / Math.max(1, order.length))
+  );
 
-  bots.forEach((bot, index) => {
-    setTimeout(() => {
-      if (engine.phase !== "VOTE") return;
-      if (engine.hasVoted(bot.id)) return;
+  const step = () => {
+    if (engine.phase !== "VOTE") return;
 
-      castBotVote(room, engine, bot);
-      pushAllPrivate(room);
-    }, index * step);
-  });
+    const waiting = bots.find((bot) => !engine.hasVoted(bot.id));
+
+    if (!waiting) return;
+
+    castBotVote(room, engine, waiting);
+    pushAllPrivate(room);
+
+    setTimeout(step, perTurn);
+  };
+
+  setTimeout(step, Math.min(1_200, perTurn));
 }
 
 function castBotVote(room: Room, engine: GameEngine, bot: Player): void {
@@ -345,7 +374,10 @@ function castBotVote(room: Room, engine: GameEngine, bot: Player): void {
 
   if (pool.length === 0) return;
 
-  let target = pickRandom(pool);
+  // In multi-vote scenarios a bot casts two votes: its strongest read plus the
+  // current bandwagon (or a second random pick when neither applies).
+  const votesToCast = engine.scenario.multiVote ? 2 : 1;
+  const chosen: Player[] = [];
 
   // An investigation result is decisive.
   if (bot.team === "CITIZEN") {
@@ -355,33 +387,45 @@ function castBotVote(room: Room, engine: GameEngine, bot: Player): void {
       )
     );
 
-    if (suspected) {
-      target = suspected;
-      engine.submitVote(bot.id, suspected.id);
-
-      return;
-    }
+    if (suspected) chosen.push(suspected);
   }
 
   // Bandwagon: pile onto the current leader once a case has formed.
-  if (bot.team === "CITIZEN" && leadingId && leadingCount >= 2) {
-    const bandwagon = pool.find((player) => player.id === leadingId);
+  if (
+    bot.team === "CITIZEN" &&
+    leadingId &&
+    leadingCount >= 2 &&
+    !chosen.some((player) => player.id === leadingId)
+  ) {
+    const leader = pool.find((player) => player.id === leadingId);
 
-    if (bandwagon) target = bandwagon;
+    if (leader) chosen.push(leader);
   }
 
-  // Mafia rescues a bandwagoned teammate.
+  // Mafia rescues a bandwagoned teammate by voting a citizen instead.
   if (bot.team === "MAFIA" && leadingId) {
     const leader = room.getPlayer(leadingId);
 
     if (leader?.team === "MAFIA") {
       const alternative = townPool.filter((player) => player.team !== "MAFIA");
 
-      if (alternative.length > 0) target = pickRandom(alternative);
+      if (alternative.length > 0) chosen.push(pickRandom(alternative)!);
     }
   }
 
-  if (target) engine.submitVote(bot.id, target.id);
+  while (chosen.length < votesToCast) {
+    const candidate = pickRandom(
+      pool.filter((player) => !chosen.some((pick) => pick.id === player.id))
+    );
+
+    if (!candidate) break;
+
+    chosen.push(candidate);
+  }
+
+  for (const target of chosen) {
+    engine.submitVote(bot.id, target.id);
+  }
 }
 
 // ----------------------------------------------------------------- sockets
@@ -881,7 +925,7 @@ io.on("connection", (socket) => {
         runBotNight(room, current);
         pushAllPrivate(room);
       }
-    }, Math.min(3_000, scenario.timing.introSeconds * 500));
+    }, Math.min(3_000, scenario.timing.revealSeconds * 500));
   });
 
   socket.on("night-action", ({ targetId }: { targetId?: string }) => {
@@ -930,7 +974,7 @@ io.on("connection", (socket) => {
     pushAllPrivate(room);
   });
 
-  socket.on("vote", ({ targetId }: { targetId?: string | null }) => {
+  socket.on("vote", ({ targetId }: { targetId?: string }) => {
     const room = roomOf(socket);
     const player = me(socket);
     const engine = room ? engines.get(room.code) : undefined;
@@ -941,7 +985,7 @@ io.on("connection", (socket) => {
       return;
     }
 
-    const result = engine.submitVote(player.id, targetId ?? null);
+    const result = engine.submitVote(player.id, targetId ?? "");
 
     if (!result.ok) {
       fail(socket, result.error ?? "رأی ثبت نشد.");
@@ -949,8 +993,33 @@ io.on("connection", (socket) => {
       return;
     }
 
-    socket.emit("action-ack", { message: result.message ?? "رأی ثبت شد." });
     pushAllPrivate(room);
+    pushRoom(room);
+    socket.emit("action-ack", { message: result.message ?? "رأی ثبت شد." });
+  });
+
+  socket.on("cancel-vote", ({ targetId }: { targetId?: string }) => {
+    const room = roomOf(socket);
+    const player = me(socket);
+    const engine = room ? engines.get(room.code) : undefined;
+
+    if (!room || !player || !engine) {
+      fail(socket, "بازی فعال نیست.");
+
+      return;
+    }
+
+    const result = engine.cancelVote(player.id, targetId);
+
+    if (!result.ok) {
+      fail(socket, result.error ?? "لغو رأی انجام نشد.");
+
+      return;
+    }
+
+    socket.emit("action-ack", { message: result.message ?? "لغو شد." });
+    pushAllPrivate(room);
+    pushRoom(room);
   });
 
   socket.on("chat", ({ text }: { text?: string }) => {

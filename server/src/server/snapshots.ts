@@ -35,6 +35,12 @@ export type RoomSnapshot = {
     aliveCount: number;
     winner: string | null;
     winnerName: string | null;
+    /** Turn-based speaking/voting order, when the current phase has one. */
+    turn: {
+      order: string[];
+      currentPlayerId: string | null;
+      turnEndsAt: number | null;
+    };
   };
 };
 
@@ -49,9 +55,15 @@ export type PrivateSnapshot = {
   teammates: { id: string; name: string; roleName: string }[];
   actedTonight: boolean;
   voted: boolean;
+  /** Targets this player already voted for in the running vote. */
+  votedFor: string[];
   canActNow: boolean;
   /** Whether this player's night action is a kill (mafia) or single-target utility. */
   actionKind: string | null;
+  /** True while it is this player's turn to speak or vote. */
+  isMyTurn: boolean;
+  /** Whether one voter may pick several targets in this scenario. */
+  multiVote: boolean;
 };
 
 const WINNER_NAMES: Record<string, string> = {
@@ -111,6 +123,11 @@ export function buildRoomSnapshot(
           aliveCount: room.getAlivePlayers().length,
           winner: engine.winner,
           winnerName: engine.winner ? WINNER_NAMES[engine.winner] ?? null : null,
+          turn: {
+            order: [...engine.turn.order],
+            currentPlayerId: engine.turn.currentPlayerId,
+            turnEndsAt: engine.turn.turnEndsAt,
+          },
         }
       : null,
   };
@@ -138,7 +155,10 @@ export function buildPrivateSnapshot(
     teammates: engine.getTeammates(player),
     actedTonight: engine.hasActedTonight(playerId),
     voted: engine.hasVoted(playerId),
+    votedFor: engine.getVotesBy(playerId),
     canActNow: engine.canActAtNight(player),
     actionKind: role?.nightAction ?? null,
+    isMyTurn: engine.turn.currentPlayerId === playerId,
+    multiVote: engine.scenario.multiVote,
   };
 }

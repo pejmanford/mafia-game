@@ -17,6 +17,7 @@ export const capoScenario: Scenario = {
   minPlayers: 8,
   maxPlayers: 30,
   timing: { ...defaultTiming, nightSeconds: 60 },
+  multiVote: true,
   buildDeck: (playerCount) => {
     const mafia = mafiaCountFor(playerCount);
     const roles: string[] = ["capo"];

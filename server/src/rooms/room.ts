@@ -2,9 +2,11 @@ import { Player } from "../players/player.ts";
 
 export type GamePhase =
   | "LOBBY"
-  | "INTRODUCTION"
-  | "DAY"
+  | "ROLE_REVEAL"
+  | "MEETING_DAY"
+  | "MEETING_NIGHT"
   | "NIGHT"
+  | "DAY"
   | "VOTE"
   | "FINISHED";
 

@@ -133,6 +133,25 @@ function connect() {
     renderTimer();
   });
 
+  // Turn order drives the per-player spotlight during speaking and voting.
+  socket.on("turn", (info) => {
+    if (state.room?.game) {
+      state.room.game.turn = {
+        order: info.order,
+        currentPlayerId: info.currentPlayerId,
+        turnEndsAt: Date.now() + (info.seconds ?? 0) * 1000,
+      };
+    }
+
+    if (state.priv) {
+      state.priv.isMyTurn = info.currentPlayerId === myPlayerId();
+    }
+
+    renderPlayers();
+    renderActions();
+    renderPhase();
+  });
+
   socket.on("chat", (msg) => {
     appendChat(msg);
   });
@@ -143,7 +162,16 @@ function connect() {
 
   socket.on("error-message", ({ message }) => toast(message, true));
 
-  socket.on("action-ack", ({ message }) => toast(message));
+  socket.on("action-ack", ({ message }) => {
+    toast(message);
+
+    // A recorded vote clears the target so another pick can be made.
+    if (state.priv && state.room?.game?.phase === "VOTE") {
+      state.selectedTarget = null;
+      renderPlayers();
+      renderActions();
+    }
+  });
 
   socket.on("night-result", (summary) => {
     if (summary.killed.length === 0) {
@@ -257,14 +285,26 @@ function renderPhase() {
     phaseLabel = room.game.phaseLabel;
     className = room.game.phase.toLowerCase();
 
-    if (room.game.phase === "INTRODUCTION") {
-      hint.textContent = "شب معارفه: تیم مافیا هم‌تیمی‌های خود را می‌بیند. اقدامی انجام نمی‌شود.";
+    if (room.game.phase === "ROLE_REVEAL") {
+      hint.textContent = "نقش شما پخش شد. کارت نقش را با دقت بخوانید.";
+    } else if (room.game.phase === "MEETING_DAY") {
+      hint.textContent =
+        "روز معارفه: هر بازیکن به نوبت خودش را معرفی می‌کند. نوبت شما با رنگ روشن مشخص می‌شود.";
+    } else if (room.game.phase === "MEETING_NIGHT") {
+      hint.textContent =
+        state.priv?.team === "MAFIA"
+          ? "شب معارفه: هم‌تیمی‌های خود را در کارت نقش ببینید. اقدامی انجام نمی‌شود و رأی‌گیری هم نیست."
+          : "شب معارفه: مافیا چشم باز می‌کند. شما چشم‌ها را بسته نگه دارید.";
     } else if (room.game.phase === "NIGHT") {
-      hint.textContent = "شب است. اگر اقدام شبانه دارید، هدف را از فهرست بازیکنان انتخاب کنید.";
+      hint.textContent =
+        "شب است. اگر اقدام شبانه دارید، هدف را از فهرست بازیکنان انتخاب کنید.";
     } else if (room.game.phase === "DAY") {
-      hint.textContent = "روز است. درباره شب گذشته بحث کنید.";
+      hint.textContent =
+        "روز است. به نوبت صحبت کنید؛ ترتیب هر روز دوباره شافل می‌شود.";
     } else if (room.game.phase === "VOTE") {
-      hint.textContent = "رأی‌گیری: یک بازیکن را انتخاب کنید یا رأی ممتنع بدهید.";
+      hint.textContent = state.priv?.multiVote
+        ? "رأی‌گیری: در این سناریو می‌توانید به چند نفر رأی بدهید. رأی‌ها به نوبت ثبت می‌شوند."
+        : "رأی‌گیری: یک بازیکن را انتخاب کنید. رأی‌ها به نوبت ثبت می‌شوند.";
     } else if (room.game.phase === "FINISHED") {
       hint.textContent = room.game.winnerName
         ? `بازی تمام شد؛ برنده ${room.game.winnerName}`
@@ -418,21 +458,36 @@ function renderPlayers() {
   for (const player of room.players) {
     const div = document.createElement("div");
     const isMe = priv && player.id === myPlayerId();
+    const isTurn = room.game?.turn?.currentPlayerId === player.id;
+    const votedThem = (priv?.votedFor ?? []).includes(player.id);
+
     div.className = "player";
     div.classList.toggle("dead", !player.alive && room.phase !== "LOBBY");
     div.classList.toggle("me", Boolean(isMe));
     div.classList.toggle("selected", state.selectedTarget === player.id);
+    div.classList.toggle("speaking", isTurn);
+    div.classList.toggle("voted", votedThem);
 
     div.innerHTML = `
       <span class="seat">${player.seat ?? "•"}</span>
       <span class="name">${escapeHtml(player.name)}${isMe ? " (شما)" : ""}</span>
       ${player.isBot ? '<span class="tag">بات</span>' : ""}
       ${player.isOwner ? '<span class="tag">مالک</span>' : ""}
+      ${isTurn ? '<span class="tag turn-tag">نوبت</span>' : ""}
+      ${votedThem ? '<span class="tag voted-tag">رأی شما</span>' : ""}
       ${room.phase === "LOBBY" ? `<span class="ready-dot ${player.ready ? "on" : ""}"></span>` : ""}
     `;
 
     div.addEventListener("click", () => {
       if (!player.alive || room.phase === "LOBBY") return;
+
+      // In the lobby-free phases only night actions and votes target a player.
+      const phase = room.game?.phase;
+      const targetable =
+        phase === "NIGHT" || phase === "VOTE" || phase === "DAY";
+
+      if (!targetable) return;
+      if (isMe) return;
 
       state.selectedTarget = state.selectedTarget === player.id ? null : player.id;
       renderPlayers();
@@ -481,11 +536,31 @@ function renderActions() {
     return;
   }
 
-  if (room.game?.phase === "INTRODUCTION") {
+  if (room.game?.phase === "ROLE_REVEAL") {
+    hint.textContent = "کارت نقش شما بالاست. چند ثانیه دیگر بازی شروع می‌شود.";
+    card.classList.add("hidden");
+
+    return;
+  }
+
+  if (room.game?.phase === "MEETING_DAY") {
+    const currentName = turnPlayerName();
+
+    hint.textContent = state.priv?.isMyTurn
+      ? "نوبت شماست: خودتان را به بقیه معرفی کنید."
+      : currentName
+        ? `نوبت ${currentName} است.`
+        : "معرفی‌ها تمام شد.";
+    card.classList.add("hidden");
+
+    return;
+  }
+
+  if (room.game?.phase === "MEETING_NIGHT") {
     hint.textContent =
       priv.team === "MAFIA"
-        ? "شب معارفه: هم‌تیمی‌هایتان را در کارت نقش ببینید."
-        : "شب معارفه: نقش خود را ببینید. شب اول اقدام شبانه ندارد.";
+        ? "هم‌تیمی‌های شما در کارت نقش مشخص‌اند."
+        : "این فاز شبانه است؛ اقدامی انجام نمی‌شود.";
     card.classList.add("hidden");
 
     return;
@@ -519,26 +594,63 @@ function renderActions() {
   }
 
   if (room.game?.phase === "VOTE") {
-    if (!priv.canActNow && !priv.roleId) {
-      hint.textContent = "شما نمی‌توانید رأی بدهید.";
-    } else if (priv.voted) {
-      hint.textContent = "رأی شما ثبت شده است.";
-    } else if (state.selectedTarget) {
-      hint.textContent = "به این بازیکن رأی می‌دهید.";
-      add("ثبت رأی", "primary", () =>
-        state.socket.emit("vote", { targetId: state.selectedTarget })
+    const currentName = turnPlayerName();
+    const votedFor = priv.votedFor ?? [];
+    const names = votedFor
+      .map((id) => room.players.find((player) => player.id === id)?.name)
+      .filter(Boolean)
+      .join("، ");
+    const selected = state.selectedTarget;
+    const selectedAlready = selected ? votedFor.includes(selected) : false;
+    const canAddMore = priv.multiVote || votedFor.length === 0;
+
+    // Who holds the floor right now.
+    const turnNote = currentName
+      ? `نوبت ${currentName} است.`
+      : "رأی‌گیری آزاد است.";
+
+    if (!canAddMore) {
+      hint.textContent = `رأی شما ثبت شد: ${names}`;
+
+      return;
+    }
+
+    if (selected && !selectedAlready) {
+      const target = room.players.find((p) => p.id === selected);
+
+      hint.textContent = `به ${target?.name ?? "این بازیکن"} رأی می‌دهید.${
+        votedFor.length > 0 ? ` رأی‌های فعلی: ${names}` : ""
+      }`;
+      add("ثبت این رأی", "primary", () =>
+        state.socket.emit("vote", { targetId: selected })
       );
-      add("رأی ممتنع", "ghost", () => state.socket.emit("vote", { targetId: null }));
+
+      return;
+    }
+
+    if (selected && selectedAlready) {
+      hint.textContent = `قبلاً به این بازیکن رأی داده‌اید. رأی‌های شما: ${names}`;
     } else {
-      hint.textContent = "یک بازیکن را انتخاب کنید یا رأی ممتنع بدهید.";
-      add("رأی ممتنع", "ghost", () => state.socket.emit("vote", { targetId: null }));
+      hint.textContent = votedFor.length > 0
+        ? `${turnNote} رأی‌های شما: ${names}`
+        : `${turnNote} یک بازیکن را برای رأی انتخاب کنید.`;
+    }
+
+    if (votedFor.length > 0) {
+      add("لغو همه رأی‌ها", "ghost", () => state.socket.emit("cancel-vote", {}));
     }
 
     return;
   }
 
   if (room.game?.phase === "DAY") {
-    hint.textContent = "در چت درباره شب گذشته صحبت کنید.";
+    const currentName = turnPlayerName();
+
+    hint.textContent = state.priv?.isMyTurn
+      ? "نوبت شماست: صحبت کنید."
+      : currentName
+        ? `نوبت ${currentName} است.`
+        : "همه صحبت کردند. رأی‌گیری به‌زودی آغاز می‌شود.";
     card.classList.add("hidden");
 
     return;
@@ -547,6 +659,16 @@ function renderActions() {
   if (room.phase === "FINISHED") {
     hint.textContent = "بازی تمام شده است. منتظر بمانید تا مالک اتاق را به لابی برگرداند.";
   }
+}
+
+/** Name of whoever holds the current speaking/voting turn. */
+function turnPlayerName() {
+  const room = state.room;
+  const currentId = room?.game?.turn?.currentPlayerId;
+
+  if (!room || !currentId) return null;
+
+  return room.players.find((player) => player.id === currentId)?.name ?? null;
 }
 
 function renderOwnerControls() {

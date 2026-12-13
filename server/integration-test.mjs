@@ -199,18 +199,25 @@ const run = async () => {
       }
     } else if (phase === "VOTE") {
       for (const client of clients) {
-        if (client.priv?.voted) continue;
+        if (!client.priv?.roleId) continue;
+
+        const already = client.priv.votedFor ?? [];
+        const wanted = client.priv.multiVote ? 2 : 1;
+
+        if (already.length >= wanted) continue;
 
         const targets = client.roomState.players.filter(
-          (p) => p.alive && p.id !== client.playerId
+          (p) => p.alive && p.id !== client.playerId && !already.includes(p.id)
         );
         const target = targets[Math.floor(Math.random() * targets.length)];
 
-        client.socket.emit("vote", { targetId: target?.id ?? null });
+        if (target) {
+          client.socket.emit("vote", { targetId: target.id });
+        }
       }
     }
 
-    await wait(300);
+    await wait(250);
   }
 
   clearInterval(trackPhase);
